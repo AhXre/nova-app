@@ -1,0 +1,489 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../config/nova_api_config.dart';
+import '../models/assistant_settings.dart';
+import '../models/paired_device.dart';
+import '../network/nova_api_client.dart';
+import '../network/nova_api_exception.dart';
+import '../network/nova_connectivity.dart';
+import '../network/nova_event_client.dart';
+import '../network/nova_token_store.dart';
+import '../outbox/nova_outbox.dart';
+
+enum PairingStatus {
+  idle,
+  signingIn,
+  pairing,
+  success,
+  invalidCode,
+  conflict,
+  pairingRequired,
+  offlinePending,
+  error,
+}
+
+/// Single source of truth for pairing, devices and settings.
+///
+/// The app never decides device state: `device.state` / `device.updated` events
+/// are the only source of live state and identity changes from other clients.
+class NovaRepository extends ChangeNotifier {
+  NovaRepository({
+    required this.api,
+    required this.events,
+    required this.connectivity,
+    NovaTokenStore? tokens,
+    NovaOutbox? outbox,
+    this._origin = NovaOrigin.mobile,
+  })  : tokens = tokens ?? InMemoryTokenStore(),
+        outbox = outbox ?? NovaOutbox() {
+    _connectivitySubscription = connectivity.onConnectionChanged.listen(_onConnectivity);
+    _eventSubscription = events.events.listen(_onRemoteEvent);
+  }
+
+  factory NovaRepository.createDefault() {
+    final tokens = SecureTokenStore();
+    final api = NovaApiClient(tokenStore: tokens);
+    final origin = switch (defaultTargetPlatform) {
+      TargetPlatform.android || TargetPlatform.iOS => NovaOrigin.mobile,
+      _ => NovaOrigin.desktop,
+    };
+    final events = NovaEventClient();
+    final repository = NovaRepository(
+      api: api,
+      events: events,
+      connectivity: PluginConnectivity(),
+      tokens: tokens,
+      outbox: NovaOutbox(storage: SecureOutboxStorage()),
+      origin: origin,
+    );
+    api.onDeviceRevoked = () => unawaited(repository.handleDeviceRevoked());
+    api.onUserSessionExpired = repository.handleUserSessionExpired;
+    events.deviceTokenProvider = repository.refreshDeviceTokenForEvents;
+    events.onUnauthorized = () => unawaited(repository.handleDeviceRevoked());
+    return repository;
+  }
+
+  final NovaApiClient api;
+  final NovaEventClient events;
+  final NovaConnectivity connectivity;
+  final NovaTokenStore tokens;
+  final NovaOutbox outbox;
+  final NovaOrigin _origin;
+
+  StreamSubscription<bool>? _connectivitySubscription;
+  StreamSubscription<NovaEvent>? _eventSubscription;
+
+  List<PairedDevice> _devices = <PairedDevice>[];
+  NovaAssistantSettings? _settings;
+  PairingStatus _pairingStatus = PairingStatus.idle;
+  String? _message;
+  String? _settingsMessage;
+  bool _isOnline = true;
+  bool _isUserAuthenticated = false;
+  bool _replaying = false;
+  String? _deviceId;
+  String? _lastReminderId;
+
+  List<PairedDevice> get devices => List<PairedDevice>.unmodifiable(_devices);
+  NovaAssistantSettings? get settings => _settings;
+  PairingStatus get pairingStatus => _pairingStatus;
+  String? get pairingMessage => _message;
+  String? get settingsMessage => _settingsMessage;
+  bool get isOnline => _isOnline;
+  bool get isUserAuthenticated => _isUserAuthenticated;
+  bool get isDevicePaired => _deviceId != null;
+  String? get deviceId => _deviceId;
+  int get pendingCount => outbox.count;
+  String? get lastReminderId => _lastReminderId;
+  NovaOrigin get origin => _origin;
+
+  PairedDevice? deviceById(String id) {
+    for (final device in _devices) {
+      if (device.id == id) return device;
+    }
+    return null;
+  }
+
+  Future<void> restore() async {
+    await outbox.restore();
+    _isOnline = await connectivity.isOnline();
+    _isUserAuthenticated =
+        (await tokens.readUserAccess())?.isNotEmpty ?? false;
+    _deviceId = await tokens.readDeviceId();
+    notifyListeners();
+
+    if (_deviceId != null) await connectEvents();
+    if (_isUserAuthenticated) {
+      await Future.wait<void>(<Future<void>>[loadDevices(), loadSettings()]);
+    }
+    if (_isOnline && outbox.isNotEmpty) await replayOutbox();
+  }
+
+  Future<void> signIn(String email, String password) async {
+    _setPairingStatus(PairingStatus.signingIn, 'Iniciando sesión…');
+    try {
+      await api.login(email, password);
+      _isUserAuthenticated = true;
+      _setPairingStatus(PairingStatus.idle, null);
+      await Future.wait<void>(<Future<void>>[loadDevices(), loadSettings()]);
+    } on NovaApiException catch (error) {
+      _setPairingStatus(PairingStatus.error, error.message);
+    }
+  }
+
+  Future<void> pair({
+    required String code,
+    required String name,
+    required String appVersion,
+  }) async {
+    final request = NovaPairRequest(code: code, name: name, appVersion: appVersion);
+    _setPairingStatus(PairingStatus.pairing, 'Vinculando con el backend…');
+    try {
+      await _performPair(request);
+    } on NovaApiException catch (error) {
+      switch (error.kind) {
+        case NovaApiErrorKind.offline:
+          outbox.enqueue(NovaOutboxOperation.pair, request.toJson(), id: 'pair');
+          _setPairingStatus(
+            PairingStatus.offlinePending,
+            'Sin conexión: la vinculación se completará al reconectar.',
+          );
+        case NovaApiErrorKind.invalidCode:
+          _setPairingStatus(PairingStatus.invalidCode, error.message);
+        case NovaApiErrorKind.conflict:
+          _setPairingStatus(PairingStatus.conflict, error.message);
+        case NovaApiErrorKind.pairingRequired:
+          outbox.clear();
+          await handleDeviceRevoked();
+        case NovaApiErrorKind.validation:
+        case NovaApiErrorKind.server:
+        case NovaApiErrorKind.unknown:
+          _setPairingStatus(PairingStatus.error, error.message);
+      }
+    }
+  }
+
+  Future<void> _performPair(NovaPairRequest request) async {
+    final result = await api.pair(request);
+    _deviceId = result.deviceId;
+    outbox.remove('pair');
+    _setPairingStatus(PairingStatus.success, 'Dispositivo vinculado correctamente.');
+    await connectEvents();
+    await loadDevices();
+  }
+
+  /// Renews the device JWT through REST before every WSS connect. The returned
+  /// token is what the event client sends as the `bearer` subprotocol value.
+  Future<String?> refreshDeviceTokenForEvents() async {
+    try {
+      final current = await tokens.readDeviceAccess();
+      if (current == null || current.isEmpty) return null;
+      return await api.refreshDeviceToken();
+    } on NovaApiException catch (error) {
+      if (error.kind == NovaApiErrorKind.pairingRequired &&
+          error.statusCode == 401) {
+        rethrow;
+      }
+      return null;
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<void> connectEvents() async {
+    if (!await connectivity.isOnline()) return;
+    try {
+      await events.connect();
+    } on Object {
+      // The event client owns bounded backoff; this catch keeps callers safe.
+    }
+  }
+
+  Future<void> loadDevices() async {
+    try {
+      final devices = await api.listDevices();
+      _devices = devices;
+      notifyListeners();
+    } on NovaApiException catch (error) {
+      if (error.kind == NovaApiErrorKind.offline) return;
+      _message = error.message;
+      notifyListeners();
+    }
+  }
+
+  Future<void> loadSettings() async {
+    try {
+      _settings = await api.getSettings();
+      _settingsMessage = null;
+    } on NovaApiException catch (error) {
+      if (error.kind == NovaApiErrorKind.offline) return;
+      _settingsMessage = error.message;
+    }
+    _settings ??= NovaAssistantSettings.defaults(_origin);
+    notifyListeners();
+  }
+
+  Future<void> renameDevice(String deviceId, String name) async {
+    final device = deviceById(deviceId);
+    if (device == null) return;
+    final previousName = device.name;
+    _updateDevice(device.copyWith(name: name));
+
+    try {
+      await api.renameDevice(deviceId, name);
+      outbox.remove('rename-$deviceId');
+    } on NovaApiException catch (error) {
+      if (error.kind == NovaApiErrorKind.offline) {
+        outbox.enqueue(
+          NovaOutboxOperation.renameDevice,
+          <String, dynamic>{'device_id': deviceId, 'name': name},
+          id: 'rename-$deviceId',
+        );
+        return;
+      }
+      _updateDevice(device.copyWith(name: previousName));
+      _message = error.message;
+      notifyListeners();
+    }
+  }
+
+  Future<void> revokeDevice(String deviceId) async {
+    final device = deviceById(deviceId);
+    if (device == null) return;
+    _removeDevice(deviceId);
+    try {
+      await api.revokeDevice(deviceId);
+      outbox.remove('revoke-$deviceId');
+    } on NovaApiException catch (error) {
+      if (error.kind == NovaApiErrorKind.offline) {
+        outbox.enqueue(
+          NovaOutboxOperation.revokeDevice,
+          <String, dynamic>{'device_id': deviceId},
+          id: 'revoke-$deviceId',
+        );
+        return;
+      }
+      _devices = <PairedDevice>[..._devices, device];
+      _message = error.message;
+      notifyListeners();
+      return;
+    }
+    if (deviceId == _deviceId) await handleDeviceRevoked();
+  }
+
+  Future<void> saveSettings(
+    NovaAssistantSettings draft, {
+    NovaTimeZoneValidator? timeZoneValidator,
+  }) async {
+    final validationMessage = draft.validationError(timeZoneValidator);
+    if (validationMessage != null) {
+      _settingsMessage = validationMessage;
+      notifyListeners();
+      return;
+    }
+
+    final payload = draft.toJson();
+    payload['if_match'] = _settings?.version ?? 0;
+    try {
+      final saved = await api.putSettings(
+        draft.copyWith(origin: _origin),
+        ifMatchVersion: _settings?.version ?? 0,
+      );
+      _settings = saved;
+      _settingsMessage = null;
+      outbox.remove('settings');
+    } on NovaApiException catch (error) {
+      if (error.kind == NovaApiErrorKind.offline) {
+        outbox.enqueue(NovaOutboxOperation.saveSettings, payload, id: 'settings');
+        _settings = draft.copyWith(origin: _origin);
+        _settingsMessage = 'Sin conexión: los ajustes se aplicarán al reconectar.';
+      } else {
+        _settingsMessage = error.message;
+        if (error.kind == NovaApiErrorKind.conflict) await loadSettings();
+      }
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  Future<void> replayOutbox() async {
+    if (_replaying || outbox.isEmpty) return;
+    _replaying = true;
+    try {
+      for (final entry in outbox.entries) {
+        if (!await connectivity.isOnline()) break;
+        try {
+          await _dispatch(entry);
+          outbox.remove(entry.id);
+        } on NovaApiException catch (error) {
+          if (error.kind == NovaApiErrorKind.offline) break;
+          if (error.isPermanent) {
+            outbox.remove(entry.id);
+            _message = error.message;
+            if (entry.operation == NovaOutboxOperation.saveSettings) {
+              _settingsMessage = error.message;
+            }
+            if (entry.operation == NovaOutboxOperation.pair) {
+              _pairingStatus = error.kind == NovaApiErrorKind.conflict
+                  ? PairingStatus.conflict
+                  : PairingStatus.invalidCode;
+            }
+            notifyListeners();
+          } else {
+            outbox.markAttempt(entry.id);
+          }
+        }
+      }
+      if (outbox.isEmpty && _deviceId != null) await connectEvents();
+    } finally {
+      _replaying = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _dispatch(OutboxEntry entry) async {
+    switch (entry.operation) {
+      case NovaOutboxOperation.pair:
+        await _performPair(
+          NovaPairRequest(
+            code: (entry.payload['code'] ?? '').toString(),
+            name: (entry.payload['name'] ?? 'Nova Sala').toString(),
+            appVersion: (entry.payload['app_version'] ?? NovaAppInfo.appVersion)
+                .toString(),
+          ),
+        );
+      case NovaOutboxOperation.renameDevice:
+        await api.renameDevice(
+          (entry.payload['device_id'] ?? '').toString(),
+          (entry.payload['name'] ?? '').toString(),
+        );
+      case NovaOutboxOperation.revokeDevice:
+        final id = (entry.payload['device_id'] ?? '').toString();
+        await api.revokeDevice(id);
+        if (id == _deviceId) await handleDeviceRevoked();
+      case NovaOutboxOperation.saveSettings:
+        final draft = NovaAssistantSettings.fromJson(entry.payload);
+        final saved = await api.putSettings(
+          draft,
+          ifMatchVersion: int.tryParse(entry.payload['if_match']?.toString() ?? ''),
+        );
+        _settings = saved;
+        _settingsMessage = null;
+    }
+  }
+
+  /// Handles `device.state`, `device.updated`, `settings.updated`, `reminder.fired`.
+  void handleRemoteEvent(NovaEvent event) => _onRemoteEvent(event);
+
+  void _onRemoteEvent(NovaEvent event) {
+    switch (event.type) {
+      case 'device.state':
+        final id = (event.payload['device_id'] ??
+                event.payload['aggregate_id'] ??
+                _deviceId)
+            ?.toString();
+        if (id == null) return;
+        final device = deviceById(id);
+        if (device == null) return;
+        final state = (event.payload['new_state'] ?? event.payload['state'])?.toString();
+        // DeviceStateChanged carries only device_id/user_id/state. Keep the
+        // server-provided last_seen_at from the device list; never fabricate it.
+        final rawSeen = event.payload['last_seen_at']?.toString();
+        final seen = rawSeen == null ? null : DateTime.tryParse(rawSeen);
+        _updateDevice(
+          device.copyWith(lastState: state, lastSeenAt: seen ?? device.lastSeenAt),
+        );
+      case 'device.updated':
+        final id = (event.payload['id'] ??
+                event.payload['device_id'] ??
+                event.payload['aggregate_id'])
+            ?.toString();
+        if (id == null) return;
+        final existing = deviceById(id);
+        if (existing == null) {
+          final incoming = PairedDevice.fromJson(event.payload);
+          if (incoming.id.isNotEmpty) {
+            _devices = <PairedDevice>[..._devices, incoming];
+            notifyListeners();
+          }
+          return;
+        }
+        _updateDevice(
+          existing.copyWith(
+            name: event.payload['name']?.toString() ?? existing.name,
+            appVersion:
+                event.payload['app_version']?.toString() ?? existing.appVersion,
+            lastState:
+                event.payload['last_state']?.toString() ?? existing.lastState,
+            revokedAt: event.payload['revoked_at'] == null
+                ? existing.revokedAt
+                : DateTime.tryParse(event.payload['revoked_at'].toString()),
+          ),
+        );
+      case 'settings.updated':
+        _settings = NovaAssistantSettings.fromJson(event.payload);
+        _settingsMessage = null;
+        notifyListeners();
+      case 'reminder.fired':
+        _lastReminderId = event.payload['reminder_id']?.toString();
+        notifyListeners();
+    }
+  }
+
+  Future<void> handleDeviceRevoked() async {
+    if (_deviceId == null && _pairingStatus == PairingStatus.pairingRequired) {
+      return;
+    }
+    await tokens.clearDevice();
+    events.disconnect();
+    _deviceId = null;
+    _setPairingStatus(
+      PairingStatus.pairingRequired,
+      'Necesitas volver a vincular el dispositivo con un QR nuevo.',
+    );
+  }
+
+  void handleUserSessionExpired() {
+    _isUserAuthenticated = false;
+    _setPairingStatus(PairingStatus.error, 'Tu sesión expiró. Inicia sesión de nuevo.');
+  }
+
+  void _onConnectivity(bool isOnline) {
+    _isOnline = isOnline;
+    notifyListeners();
+    if (!isOnline) return;
+    // Outbox replay is not a prerequisite for WSS: an empty queue still needs
+    // to bring the live event stream back after the network returns.
+    unawaited(replayOutbox());
+    unawaited(connectEvents());
+  }
+
+  void _setPairingStatus(PairingStatus status, String? message) {
+    _pairingStatus = status;
+    _message = message;
+    notifyListeners();
+  }
+
+  void _updateDevice(PairedDevice updated) {
+    _devices = _devices
+        .map((PairedDevice device) => device.id == updated.id ? updated : device)
+        .toList();
+    notifyListeners();
+  }
+
+  void _removeDevice(String id) {
+    _devices = _devices.where((PairedDevice device) => device.id != id).toList();
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _connectivitySubscription?.cancel();
+    _eventSubscription?.cancel();
+    events.dispose();
+    connectivity.dispose();
+    super.dispose();
+  }
+}

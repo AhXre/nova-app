@@ -77,14 +77,17 @@ class _NavItem extends StatelessWidget {
               children: <Widget>[
                 Icon(
                   selected ? destination.selectedIcon : destination.icon,
-                  size: 24,
+                  size: 22,
                   color: color,
                 ),
                 const SizedBox(height: 2),
                 Text(
                   destination.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: NovaTypography.caption.copyWith(
                     color: color,
+                    fontSize: 10,
                     fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                   ),
                 ),

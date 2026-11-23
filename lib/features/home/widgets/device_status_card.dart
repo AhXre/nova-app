@@ -6,12 +6,22 @@ import '../../../core/theme/nova_spacing.dart';
 import '../../../core/theme/nova_typography.dart';
 import '../../../core/widgets/nova_card.dart';
 import '../../../core/widgets/nova_status_pill.dart';
+import '../../../data/models/paired_device.dart';
+import '../../../data/repository/nova_repository_scope.dart';
 
 class DeviceStatusCard extends StatelessWidget {
-  const DeviceStatusCard({super.key});
+  const DeviceStatusCard({this.device, super.key});
+
+  /// Optional override for previews/tests; normally read from the repository.
+  final PairedDevice? device;
 
   @override
   Widget build(BuildContext context) {
+    final repository = NovaRepositoryScope.maybeOf(context);
+    final current = device ?? repository?.devices.firstOrNull;
+    final state = current?.voiceState;
+    final online = current?.isOnline() ?? false;
+
     return NovaCard(
       padding: const EdgeInsets.all(NovaSpacing.md),
       child: Row(
@@ -37,13 +47,23 @@ class DeviceStatusCard extends StatelessWidget {
               children: <Widget>[
                 Row(
                   children: <Widget>[
-                    Text('Nova Sala', style: NovaTypography.titleMedium),
+                    Flexible(
+                      child: Text(
+                        current?.name ?? 'Sin dispositivo vinculado',
+                        style: NovaTypography.titleMedium,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                     const SizedBox(width: 6),
-                    const _Dot(color: NovaColors.primary),
+                    _Dot(
+                      color: current == null
+                          ? NovaColors.muted
+                          : (online ? NovaColors.primary : NovaColors.muted),
+                    ),
                     const SizedBox(width: 4),
                     Flexible(
                       child: Text(
-                        'Raspberry Pi 5',
+                        current?.appVersion ?? 'Vincular desde la pestaña QR',
                         style: NovaTypography.caption,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -52,15 +72,18 @@ class DeviceStatusCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'WSS seguro • wss://nova-local.lan:8443',
+                  current == null
+                      ? 'El estado en vivo aparecerá aquí tras el emparejamiento.'
+                      : 'Última conexión: ${current.seenLabel}'
+                          '${repository != null && !repository.isOnline ? ' • sin conexión local' : ''}',
                   style: NovaTypography.caption.copyWith(color: NovaColors.muted),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
                 const SizedBox(height: NovaSpacing.xs),
-                const NovaStatusPill(
-                  label: 'Procesamiento',
-                  color: NovaColors.stateProcessing,
+                NovaStatusPill(
+                  label: state?.label ?? current?.lastState ?? 'Sin estado',
+                  color: state?.color ?? NovaColors.muted,
                 ),
               ],
             ),

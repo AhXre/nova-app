@@ -1,0 +1,420 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import '../config/nova_api_config.dart';
+import '../models/assistant_settings.dart';
+import '../models/paired_device.dart';
+import 'nova_api_exception.dart';
+import 'nova_token_store.dart';
+
+enum _Bearer { none, user, device }
+
+class NovaDeviceTokens {
+  const NovaDeviceTokens({required this.accessToken, required this.deviceId});
+
+  final String accessToken;
+  final String deviceId;
+}
+
+/// Small REST client for all `/api/v1` endpoints used by the apps.
+///
+/// A 401 on a bearer-protected call triggers one refresh and a single retry.
+/// Concurrent 401s share the same refresh future, so queued work is not lost.
+class NovaApiClient {
+  NovaApiClient({
+    http.Client? httpClient,
+    String? baseUrl,
+    NovaTokenStore? tokenStore,
+    this.onDeviceRevoked,
+    this.onUserSessionExpired,
+  })  : _http = httpClient ?? http.Client(),
+        _baseUrl = (baseUrl ?? NovaApiConfig.baseUrl).replaceFirst(RegExp(r'/+$'), ''),
+        _tokens = tokenStore ?? SecureTokenStore();
+
+  final http.Client _http;
+  final String _baseUrl;
+  final NovaTokenStore _tokens;
+
+  /// Assigned by the repository so auth recovery can invalidate UI state.
+  void Function()? onDeviceRevoked;
+  void Function()? onUserSessionExpired;
+
+  Future<bool>? _userRefresh;
+  Future<NovaDeviceTokens>? _deviceRefresh;
+
+  static Map<String, String> get _jsonHeaders => <String, String>{
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      };
+
+  Uri _uri(String path) => Uri.parse('$_baseUrl$path');
+
+  Map<String, dynamic> _decode(http.Response response) {
+    if (response.body.isEmpty) return <String, dynamic>{};
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map<String, dynamic>) return decoded;
+    } on FormatException {
+      // Return an empty map and let the status check report the problem.
+    }
+    return <String, dynamic>{};
+  }
+
+  Future<http.Response> _sendOnce(
+    String method,
+    String path, {
+    _Bearer bearer = _Bearer.none,
+    Object? body,
+    Map<String, String> extraHeaders = const <String, String>{},
+  }) async {
+    final headers = <String, String>{..._jsonHeaders, ...extraHeaders};
+    if (bearer != _Bearer.none) {
+      final token = bearer == _Bearer.user
+          ? await _tokens.readUserAccess()
+          : await _tokens.readDeviceAccess();
+      if (token != null && token.isNotEmpty) {
+        headers['Authorization'] = 'Bearer $token';
+      }
+    }
+
+    try {
+      return switch (method) {
+        'GET' => await _http.get(_uri(path), headers: headers),
+        'POST' => await _http.post(
+            _uri(path),
+            headers: headers,
+            body: body == null ? null : jsonEncode(body),
+          ),
+        'PUT' => await _http.put(
+            _uri(path),
+            headers: headers,
+            body: body == null ? null : jsonEncode(body),
+          ),
+        'PATCH' => await _http.patch(
+            _uri(path),
+            headers: headers,
+            body: body == null ? null : jsonEncode(body),
+          ),
+        'DELETE' => await _http.delete(_uri(path), headers: headers),
+        _ => throw ArgumentError.value(method, 'method', 'Unsupported HTTP method'),
+      };
+    } on http.ClientException {
+      throw const NovaApiException(
+        NovaApiErrorKind.offline,
+        'No se pudo conectar con el servidor. Verifica que el backend esté activo e inténtalo de nuevo.',
+      );
+    }
+  }
+
+  Future<http.Response> _request(
+    String method,
+    String path, {
+    _Bearer bearer = _Bearer.none,
+    Object? body,
+    Map<String, String> extraHeaders = const <String, String>{},
+    bool retryOn401 = true,
+  }) async {
+    var response = await _sendOnce(
+      method,
+      path,
+      bearer: bearer,
+      body: body,
+      extraHeaders: extraHeaders,
+    );
+    if (response.statusCode != 401 || !retryOn401 || bearer == _Bearer.none) {
+      return response;
+    }
+
+    // A 401 with "pairing code" is an invalid/expired QR, not an expired user
+    // JWT. Refreshing the user session here would hide the real error.
+    final detail = _decode(response)['detail']?.toString().toLowerCase() ?? '';
+    if (bearer == _Bearer.user && detail.contains('pairing code')) {
+      return response;
+    }
+
+    final refreshed = bearer == _Bearer.user
+        ? await _refreshUserOnce()
+        : await _doRefreshDevice();
+    if (!refreshed) return response;
+
+    return _sendOnce(
+      method,
+      path,
+      bearer: bearer,
+      body: body,
+      extraHeaders: extraHeaders,
+    );
+  }
+
+  Future<bool> _refreshUserOnce() {
+    final pending = _userRefresh;
+    if (pending != null) return pending;
+    final future = _doRefreshUser();
+    _userRefresh = future;
+    return future.whenComplete(() {
+      _userRefresh = null;
+    });
+  }
+
+  Future<bool> _doRefreshUser() async {
+    final refreshToken = await _tokens.readUserRefresh();
+    if (refreshToken == null || refreshToken.isEmpty) return false;
+    final response = await _sendOnce(
+      'POST',
+      '/auth/refresh',
+      body: <String, dynamic>{'refresh_token': refreshToken},
+    );
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final data = _decode(response);
+      final access = data['access_token']?.toString() ?? '';
+      final refresh = data['refresh_token']?.toString() ?? refreshToken;
+      if (access.isEmpty) return false;
+      await _tokens.saveUserTokens(access: access, refresh: refresh);
+      return true;
+    }
+    await _tokens.clearUser();
+    onUserSessionExpired?.call();
+    return false;
+  }
+
+  Future<NovaDeviceTokens> _refreshDeviceOnce() {
+    final pending = _deviceRefresh;
+    if (pending != null) return pending;
+    final future = _fetchRefreshedDeviceTokens();
+    _deviceRefresh = future;
+    return future.whenComplete(() {
+      _deviceRefresh = null;
+    });
+  }
+
+  /// Explicit renewal used by the WSS client before it connects (and after a
+  /// 4401 close). The expired-but-still-signed device JWT travels as bearer and
+  /// the request has no body. Failures are surfaced to the caller so the
+  /// repository can distinguish a revoked device from a transient outage.
+  Future<String> refreshDeviceToken() async {
+    final tokens = await _refreshDeviceOnce();
+    return tokens.accessToken;
+  }
+
+  Future<NovaDeviceTokens> _fetchRefreshedDeviceTokens() async {
+    // The backend dependency accepts the expired but still signed device JWT
+    // and rejects revoked devices with 401 "pairing required".
+    final deviceToken = await _tokens.readDeviceAccess();
+    if (deviceToken == null || deviceToken.isEmpty) {
+      throw const NovaApiException(
+        NovaApiErrorKind.pairingRequired,
+        'Necesitas volver a vincular el dispositivo con un QR nuevo.',
+        statusCode: 401,
+      );
+    }
+    final response = await _sendOnce(
+      'POST',
+      NovaApiConfig.deviceRefreshPath,
+      bearer: _Bearer.device,
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw novaExceptionFromStatus(
+        response.statusCode,
+        _decode(response)['detail']?.toString() ??
+            'No se pudo renovar el token del dispositivo.',
+      );
+    }
+    final data = _decode(response);
+    final access = data['access_token']?.toString() ?? '';
+    if (access.isEmpty) {
+      throw const NovaApiException(
+        NovaApiErrorKind.server,
+        'El servidor no devolvió un token de dispositivo válido.',
+      );
+    }
+    final deviceId = data['device_id']?.toString() ??
+        await _tokens.readDeviceId() ??
+        '';
+    final refreshed = NovaDeviceTokens(accessToken: access, deviceId: deviceId);
+    await _tokens.saveDeviceTokens(
+      access: refreshed.accessToken,
+      deviceId: refreshed.deviceId,
+    );
+    return refreshed;
+  }
+
+  Future<bool> _doRefreshDevice() async {
+    try {
+      await _refreshDeviceOnce();
+      return true;
+    } on Object {
+      // A failed renewal on a REST call invalidates the stored device
+      // credentials. WSS uses [refreshDeviceToken] instead so it can apply the
+      // narrower "pairing required" rule.
+      await _tokens.clearDevice();
+      onDeviceRevoked?.call();
+      return false;
+    }
+  }
+
+  void _ensureSuccess(http.Response response, {String fallback = 'No se pudo completar la solicitud.'}) {
+    if (response.statusCode >= 200 && response.statusCode < 300) return;
+    final data = _decode(response);
+    final detail = data['detail']?.toString();
+    throw novaExceptionFromStatus(response.statusCode, detail ?? fallback);
+  }
+
+  Future<NovaUserTokens> login(String email, String password) async {
+    final response = await _request(
+      'POST',
+      '/auth/login',
+      body: <String, dynamic>{'email': email.trim(), 'password': password},
+    );
+    _ensureSuccess(response, fallback: 'Correo o contraseña incorrectos.');
+    final data = _decode(response);
+    final access = data['access_token']?.toString() ?? '';
+    final refresh = data['refresh_token']?.toString() ?? '';
+    await _tokens.saveUserTokens(access: access, refresh: refresh);
+    return NovaUserTokens(access: access, refresh: refresh);
+  }
+
+  Future<NovaPairResult> pair(NovaPairRequest request) async {
+    final response = await _request(
+      'POST',
+      '/auth/pair',
+      bearer: _Bearer.user,
+      body: request.toJson(),
+    );
+    if (response.statusCode == 401) {
+      throw const NovaApiException(
+        NovaApiErrorKind.invalidCode,
+        'El código no es válido o ya expiró.',
+        statusCode: 401,
+      );
+    }
+    if (response.statusCode == 409) {
+      throw const NovaApiException(
+        NovaApiErrorKind.conflict,
+        'Este dispositivo pertenece a otra cuenta o ya está vinculado.',
+        statusCode: 409,
+      );
+    }
+    _ensureSuccess(response, fallback: 'No se pudo vincular el dispositivo.');
+    final data = _decode(response);
+    final access = data['access_token']?.toString() ?? '';
+    final deviceId = data['device_id']?.toString() ?? '';
+    if (access.isEmpty || deviceId.isEmpty) {
+      throw const NovaApiException(
+        NovaApiErrorKind.server,
+        'El servidor no devolvió credenciales de dispositivo.',
+      );
+    }
+    // DeviceTokenResponse = {access_token, device_id}; renewal reuses this JWT.
+    await _tokens.saveDeviceTokens(access: access, deviceId: deviceId);
+    return NovaPairResult(accessToken: access, deviceId: deviceId);
+  }
+
+  Future<List<PairedDevice>> listDevices() async {
+    final response = await _request('GET', '/devices', bearer: _Bearer.user);
+    _ensureSuccess(response, fallback: 'No se pudo cargar la lista de dispositivos.');
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is! List) return <PairedDevice>[];
+      return decoded
+          .whereType<Map<String, dynamic>>()
+          .map(PairedDevice.fromJson)
+          .toList();
+    } on FormatException {
+      return <PairedDevice>[];
+    }
+  }
+
+  Future<void> renameDevice(String deviceId, String name) async {
+    final response = await _request(
+      'PATCH',
+      '/devices/${Uri.encodeComponent(deviceId)}',
+      bearer: _Bearer.user,
+      body: <String, dynamic>{'name': name},
+    );
+    _ensureSuccess(response, fallback: 'No se pudo renombrar el dispositivo.');
+  }
+
+  Future<void> revokeDevice(String deviceId) async {
+    final response = await _request(
+      'DELETE',
+      '/devices/${Uri.encodeComponent(deviceId)}',
+      bearer: _Bearer.user,
+    );
+    _ensureSuccess(response, fallback: 'No se pudo desvincular el dispositivo.');
+  }
+
+  Future<NovaAssistantSettings> getSettings() async {
+    final response = await _request('GET', '/settings', bearer: _Bearer.user);
+    _ensureSuccess(response, fallback: 'No se pudieron cargar los ajustes.');
+    return NovaAssistantSettings.fromJson(_decode(response));
+  }
+
+  Future<NovaAssistantSettings> putSettings(
+    NovaAssistantSettings settings, {
+    int? ifMatchVersion,
+  }) async {
+    final headers = <String, String>{};
+    final version = ifMatchVersion ?? settings.version;
+    if (version > 0) headers['If-Match'] = version.toString();
+
+    final response = await _request(
+      'PUT',
+      '/settings',
+      bearer: _Bearer.user,
+      body: settings.toJson(),
+      extraHeaders: headers,
+    );
+    if (response.statusCode == 409) {
+      throw const NovaApiException(
+        NovaApiErrorKind.conflict,
+        'Los ajustes cambiaron en otro cliente. Recarga antes de guardar.',
+        statusCode: 409,
+      );
+    }
+    if (response.statusCode == 422) {
+      throw NovaApiException(
+        NovaApiErrorKind.validation,
+        _decode(response)['detail']?.toString() ??
+            'Revisa los valores introducidos.',
+        statusCode: 422,
+      );
+    }
+    _ensureSuccess(response, fallback: 'No se pudieron guardar los ajustes.');
+    return NovaAssistantSettings.fromJson(_decode(response));
+  }
+
+  Future<List<Map<String, dynamic>>> sync(String cursor) async {
+    final response = await _request(
+      'GET',
+      '/sync?since=${Uri.encodeComponent(cursor)}',
+      bearer: _Bearer.user,
+    );
+    _ensureSuccess(response, fallback: 'No se pudo sincronizar.');
+    final data = _decode(response);
+    final changes = data['changes'] ?? data['items'];
+    if (changes is! List) return <Map<String, dynamic>>[];
+    return changes.whereType<Map<String, dynamic>>().toList();
+  }
+
+  Future<void> patchDeviceState(String state, {String? appVersion}) async {
+    final response = await _request(
+      'PATCH',
+      '/devices/me/state',
+      bearer: _Bearer.device,
+      body: <String, dynamic>{
+        'state': state,
+        'app_version': ?appVersion,
+      },
+    );
+    _ensureSuccess(response, fallback: 'No se pudo actualizar el estado.');
+  }
+}
+
+class NovaUserTokens {
+  const NovaUserTokens({required this.access, required this.refresh});
+
+  final String access;
+  final String refresh;
+}
