@@ -4,16 +4,18 @@ import '../../../core/theme/nova_colors.dart';
 import '../../../core/theme/nova_shape.dart';
 import '../../../core/theme/nova_spacing.dart';
 import '../../../core/theme/nova_typography.dart';
+import '../../../core/widgets/nova_button.dart';
 import '../../../core/widgets/nova_card.dart';
 import '../../../core/widgets/nova_status_pill.dart';
 import '../../../data/models/paired_device.dart';
 import '../../../data/repository/nova_repository_scope.dart';
 
 class DeviceStatusCard extends StatelessWidget {
-  const DeviceStatusCard({this.device, super.key});
+  const DeviceStatusCard({this.device, this.onOpenPairing, super.key});
 
   /// Optional override for previews/tests; normally read from the repository.
   final PairedDevice? device;
+  final VoidCallback? onOpenPairing;
 
   @override
   Widget build(BuildContext context) {
@@ -63,7 +65,7 @@ class DeviceStatusCard extends StatelessWidget {
                     const SizedBox(width: 4),
                     Flexible(
                       child: Text(
-                        current?.appVersion ?? 'Vincular desde la pestaña QR',
+                        current?.appVersion ?? 'Aún sin emparejar',
                         style: NovaTypography.caption,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -85,6 +87,16 @@ class DeviceStatusCard extends StatelessWidget {
                   label: state?.label ?? current?.lastState ?? 'Sin estado',
                   color: state?.color ?? NovaColors.muted,
                 ),
+                if (current == null && onOpenPairing != null) ...<Widget>[
+                  const SizedBox(height: NovaSpacing.sm),
+                  NovaButton(
+                    key: const Key('device-status-pair'),
+                    label: 'Vincular dispositivo',
+                    icon: Icons.qr_code_scanner,
+                    height: 40,
+                    onPressed: onOpenPairing,
+                  ),
+                ],
               ],
             ),
           ),

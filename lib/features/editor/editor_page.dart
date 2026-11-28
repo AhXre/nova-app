@@ -8,19 +8,36 @@ import '../../core/widgets/nova_button.dart';
 import '../../core/widgets/nova_card.dart';
 import '../../core/widgets/nova_icon_button.dart';
 import '../../core/widgets/nova_key_value_row.dart';
+import '../../data/models/reminder.dart';
 
 class EditorPage extends StatefulWidget {
-  const EditorPage({super.key});
+  const EditorPage({this.reminder, this.onBack, super.key});
+
+  /// Null means a new reminder; otherwise its content/date/time are prefilled.
+  final Reminder? reminder;
+  final VoidCallback? onBack;
 
   @override
   State<EditorPage> createState() => _EditorPageState();
 }
 
 class _EditorPageState extends State<EditorPage> {
-  final TextEditingController _contentController = TextEditingController(
-    text: 'Llamar al dentista',
-  );
+  late final TextEditingController _contentController;
+  late final String _dateLabel;
+  late final String _timeLabel;
   int _strategy = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    final reminder = widget.reminder;
+    final when = _splitWhen(reminder?.when);
+    _contentController = TextEditingController(
+      text: reminder?.title ?? '',
+    );
+    _dateLabel = when.date;
+    _timeLabel = when.time;
+  }
 
   @override
   void dispose() {
@@ -34,11 +51,16 @@ class _EditorPageState extends State<EditorPage> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        _Header(onBack: () {}),
-        const SizedBox(height: NovaSpacing.sm),
-        const _OfflineBanner(),
+        _Header(
+          reminder: widget.reminder,
+          onBack: widget.onBack ?? () {},
+        ),
         const SizedBox(height: NovaSpacing.md),
-        _ContentCard(controller: _contentController),
+        _ContentCard(
+          controller: _contentController,
+          dateLabel: _dateLabel,
+          timeLabel: _timeLabel,
+        ),
         const SizedBox(height: NovaSpacing.md),
         _ConflictCard(strategy: _strategy, onChanged: (int value) {
           setState(() => _strategy = value);
@@ -59,9 +81,22 @@ class _EditorPageState extends State<EditorPage> {
   }
 }
 
-class _Header extends StatelessWidget {
-  const _Header({required this.onBack});
+({String date, String time}) _splitWhen(String? value) {
+  if (value == null || value.trim().isEmpty) {
+    return (date: 'Hoy', time: '17:00');
+  }
+  final parts = value.split(',');
+  if (parts.length < 2) return (date: value.trim(), time: '17:00');
+  return (
+    date: parts.sublist(0, parts.length - 1).join(',').trim(),
+    time: parts.last.trim(),
+  );
+}
 
+class _Header extends StatelessWidget {
+  const _Header({required this.reminder, required this.onBack});
+
+  final Reminder? reminder;
   final VoidCallback onBack;
 
   @override
@@ -82,7 +117,7 @@ class _Header extends StatelessWidget {
               Row(
                 children: <Widget>[
                   Text(
-                    'Outbox',
+                    'Recordatorios',
                     style: NovaTypography.caption.copyWith(
                       color: NovaColors.muted,
                     ),
@@ -105,7 +140,9 @@ class _Header extends StatelessWidget {
               ),
               const SizedBox(height: 2),
               Text(
-                'Editor de Recordatorio',
+                reminder == null
+                    ? 'Nuevo recordatorio'
+                    : 'Editar recordatorio',
                 style: NovaTypography.headlineMedium,
               ),
             ],
@@ -140,84 +177,16 @@ class _Header extends StatelessWidget {
   }
 }
 
-class _OfflineBanner extends StatelessWidget {
-  const _OfflineBanner();
-
-  @override
-  Widget build(BuildContext context) {
-    return NovaCard(
-      padding: const EdgeInsets.all(NovaSpacing.md),
-      color: NovaColors.mist,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Container(
-            width: 28,
-            height: 28,
-            decoration: const BoxDecoration(
-              color: NovaColors.secondaryContainer,
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.wifi_off,
-              size: 18,
-              color: NovaColors.secondary,
-            ),
-          ),
-          const SizedBox(width: NovaSpacing.sm),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  'Modo sin conexión activo',
-                  style: NovaTypography.labelLarge,
-                ),
-                const SizedBox(height: 2),
-                Text.rich(
-                  TextSpan(
-                    style: NovaTypography.caption.copyWith(
-                      color: NovaColors.muted,
-                    ),
-                    children: <InlineSpan>[
-                      const TextSpan(
-                        text:
-                            'Los cambios se guardan en SQLite local outbox y sincronizan al reconectar (vía ',
-                      ),
-                      WidgetSpan(
-                        alignment: PlaceholderAlignment.middle,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 1,
-                          ),
-                          decoration: BoxDecoration(
-                            color: NovaColors.surface,
-                            borderRadius: NovaShape.checkbox,
-                          ),
-                          child: Text(
-                            'GET /sync?since=cursor',
-                            style: NovaTypography.mono.copyWith(fontSize:10),
-                          ),
-                        ),
-                      ),
-                      const TextSpan(text: ').'),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _ContentCard extends StatelessWidget {
-  const _ContentCard({required this.controller});
+  const _ContentCard({
+    required this.controller,
+    required this.dateLabel,
+    required this.timeLabel,
+  });
 
   final TextEditingController controller;
+  final String dateLabel;
+  final String timeLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -292,7 +261,7 @@ class _ContentCard extends StatelessWidget {
               Expanded(
                 child: _ReadonlyField(
                   label: 'Fecha',
-                  value: '14 Oct 2025',
+                  value: dateLabel,
                   icon: Icons.calendar_today,
                 ),
               ),
@@ -300,7 +269,7 @@ class _ContentCard extends StatelessWidget {
               Expanded(
                 child: _ReadonlyField(
                   label: 'Hora',
-                  value: '17:00',
+                  value: timeLabel,
                   icon: Icons.schedule,
                 ),
               ),

@@ -47,6 +47,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.byKey(const Key('settings-name-field')), findsNothing);
+
     await enterVisibleText(
       tester,
       find.byKey(const Key('settings-timezone-field')),
@@ -68,6 +70,7 @@ void main() {
   ) async {
     String? capturedIfMatch;
     Map<String, dynamic>? capturedBody;
+    var diagnosticsOpened = 0;
     final repository = await buildRepository(
       client: MockClient((http.Request request) async {
         if (request.method == 'GET' && request.url.path.endsWith('/settings')) {
@@ -91,13 +94,19 @@ void main() {
       MaterialApp(
         home: NovaRepositoryScope(
           repository: repository,
-          child: const Scaffold(
-            body: SingleChildScrollView(child: SettingsPage()),
+          child: Scaffold(
+            body: SingleChildScrollView(
+              child: SettingsPage(
+                onOpenDiagnostics: () => diagnosticsOpened++,
+              ),
+            ),
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('settings-name-field')), findsNothing);
 
     await tapVisible(tester, find.byKey(const Key('settings-quiet-switch')));
     await enterVisibleText(
@@ -115,6 +124,7 @@ void main() {
     expect(capturedIfMatch, '3');
     expect(capturedBody, isNotNull);
     final body = capturedBody!;
+    expect(body['assistant_name'], 'Nova');
     expect(body['origin'], 'mobile');
     expect(body['timezone'], 'America/Mexico_City');
     expect(body['quiet_hours'], <String, dynamic>{
@@ -123,5 +133,11 @@ void main() {
     });
     expect(repository.settingsMessage, isNull);
     expect(repository.settings?.version, 4);
+
+    await tapVisible(
+      tester,
+      find.byKey(const Key('settings-diagnostics-entry')),
+    );
+    expect(diagnosticsOpened, 1);
   });
 }

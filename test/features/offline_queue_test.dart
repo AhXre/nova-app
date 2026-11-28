@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:nova_app/data/config/nova_api_config.dart';
 import 'package:nova_app/data/network/nova_connectivity.dart';
 import 'package:nova_app/data/repository/nova_repository.dart';
 import 'package:nova_app/data/repository/nova_repository_scope.dart';
@@ -55,7 +56,14 @@ void main() {
       find.byKey(const Key('pairing-code-field')),
       '123456',
     );
-    await tapVisible(tester, find.text('Emparejar y autorizar'));
+    // Offline confirmation is blocked in the UI; the repository still owns
+    // the outbox replay contract, so drive that contract directly here.
+    await repository.pair(
+      code: '123456',
+      name: 'Nova Sala',
+      appVersion: NovaAppInfo.appVersion,
+    );
+    await tester.pumpAndSettle();
 
     expect(repository.pairingStatus, PairingStatus.offlinePending);
     expect(repository.outbox.count, 1);

@@ -6,12 +6,22 @@ import '../../core/theme/nova_spacing.dart';
 import '../../core/theme/nova_typography.dart';
 import '../../core/widgets/nova_button.dart';
 import '../../core/widgets/nova_card.dart';
+import '../../core/widgets/nova_icon_button.dart';
 import '../../core/widgets/nova_state_tile.dart';
 import '../../core/widgets/nova_status_pill.dart';
 import '../../data/mock/mock_data.dart';
+import '../../data/repository/nova_repository_scope.dart';
 
 class DiagnosticsPage extends StatefulWidget {
-  const DiagnosticsPage({super.key});
+  const DiagnosticsPage({
+    this.onBack,
+    this.backLabel = 'Volver a ajustes',
+    super.key,
+  });
+
+  /// Return to the destination that opened this sub-page.
+  final VoidCallback? onBack;
+  final String backLabel;
 
   @override
   State<DiagnosticsPage> createState() => _DiagnosticsPageState();
@@ -22,11 +32,29 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final repository = NovaRepositoryScope.of(context);
+    final canUseNetwork = repository.isOnline;
+    final networkActions = <Widget>[
+      NovaButton(
+        key: const Key('diagnostics-force-sync'),
+        label: 'Forzar sincronización inmediata',
+        icon: Icons.sync,
+        onPressed: canUseNetwork ? () => repository.replayOutbox() : null,
+      ),
+      NovaButton(
+        key: const Key('diagnostics-download-report'),
+        label: 'Descargar informe (.json)',
+        icon: Icons.download,
+        variant: NovaButtonVariant.subtle,
+        onPressed: canUseNetwork ? () {} : null,
+      ),
+    ];
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        const _PageHeader(),
+        _PageHeader(onBack: widget.onBack, backLabel: widget.backLabel),
         const SizedBox(height: NovaSpacing.lg),
         LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
@@ -99,42 +127,36 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         const SizedBox(height: NovaSpacing.lg),
         LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
-            if (constraints.maxWidth >= 640) {
-              return Row(
-                children: <Widget>[
-                  Expanded(
-                    child: NovaButton(
-                      label: 'Forzar sincronización inmediata',
-                      icon: Icons.sync,
-                      onPressed: () {},
-                    ),
-                  ),
-                  const SizedBox(width: NovaSpacing.sm),
-                  Expanded(
-                    child: NovaButton(
-                      label: 'Descargar informe (.json)',
-                      icon: Icons.download,
-                      variant: NovaButtonVariant.subtle,
-                      onPressed: () {},
+            final actions = constraints.maxWidth >= 640
+                ? Row(
+                    children: <Widget>[
+                      Expanded(child: networkActions.first),
+                      const SizedBox(width: NovaSpacing.sm),
+                      Expanded(child: networkActions.last),
+                    ],
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      networkActions.first,
+                      const SizedBox(height: NovaSpacing.xs),
+                      networkActions.last,
+                    ],
+                  );
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                actions,
+                if (!canUseNetwork) ...<Widget>[
+                  const SizedBox(height: NovaSpacing.xs),
+                  Text(
+                    'Requiere conexión',
+                    style: NovaTypography.caption.copyWith(
+                      color: NovaColors.muted,
                     ),
                   ),
                 ],
-              );
-            }
-
-            return const Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                NovaButton(
-                  label: 'Forzar sincronización inmediata',
-                  icon: Icons.sync,
-                ),
-                SizedBox(height: NovaSpacing.xs),
-                NovaButton(
-                  label: 'Descargar informe (.json)',
-                  icon: Icons.download,
-                  variant: NovaButtonVariant.subtle,
-                ),
               ],
             );
           },
@@ -145,13 +167,25 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
 }
 
 class _PageHeader extends StatelessWidget {
-  const _PageHeader();
+  const _PageHeader({this.onBack, required this.backLabel});
+
+  final VoidCallback? onBack;
+  final String backLabel;
 
   @override
   Widget build(BuildContext context) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
+        if (onBack != null) ...<Widget>[
+          NovaIconButton(
+            icon: Icons.arrow_back,
+            label: backLabel,
+            onPressed: onBack,
+            size: 22,
+          ),
+          const SizedBox(width: NovaSpacing.xs),
+        ],
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

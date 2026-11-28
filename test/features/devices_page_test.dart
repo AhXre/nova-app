@@ -35,8 +35,10 @@ void main() {
       MaterialApp(
         home: NovaRepositoryScope(
           repository: repository,
-          child: const Scaffold(
-            body: SingleChildScrollView(child: DevicesPage()),
+          child: Scaffold(
+            body: SingleChildScrollView(
+              child: DevicesPage(onOpenPairing: () {}),
+            ),
           ),
         ),
       ),
@@ -77,5 +79,40 @@ void main() {
       isNotNull,
       reason: 'last_seen_at must remain the server value, not a local timestamp',
     );
+  });
+
+  testWidgets('empty state offers a direct link to pairing', (
+    WidgetTester tester,
+  ) async {
+    var pairOpened = 0;
+    final repository = await buildRepository(
+      client: MockClient((_) async => jsonResponse(<dynamic>[])),
+    );
+    addTearDown(repository.dispose);
+    await repository.loadDevices();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NovaRepositoryScope(
+          repository: repository,
+          child: Scaffold(
+            body: SingleChildScrollView(
+              child: DevicesPage(
+                onOpenPairing: () => pairOpened++,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Aún no hay dispositivos vinculados.'), findsOneWidget);
+    expect(find.byKey(const Key('devices-empty-pair-button')), findsOneWidget);
+    await tapVisible(
+      tester,
+      find.byKey(const Key('devices-pair-button')),
+    );
+    expect(pairOpened, 1);
   });
 }

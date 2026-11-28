@@ -25,17 +25,20 @@ class SettingsPage extends StatefulWidget {
   const SettingsPage({
     super.key,
     this.timeZoneValidator = isValidTimeZone,
+    this.onOpenDiagnostics,
   });
 
   /// Injectable IANA validator (defaults to the timezone package).
   final NovaTimeZoneValidator timeZoneValidator;
+
+  /// Opens the Diagnostics sub-page (hosted under Settings).
+  final VoidCallback? onOpenDiagnostics;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  late final TextEditingController _nameController;
   late final TextEditingController _voiceController;
   late final TextEditingController _startController;
   late final TextEditingController _endController;
@@ -49,7 +52,6 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
-    _nameController = TextEditingController();
     _voiceController = TextEditingController(text: _voices.first);
     _startController = TextEditingController(text: '22:00');
     _endController = TextEditingController(text: '07:00');
@@ -66,7 +68,6 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     if (settings != null && settings.version != _lastVersion) {
       _lastVersion = settings.version;
-      _nameController.text = settings.assistantName;
       _voiceController.text = settings.voice;
       _timezoneController.text = settings.timezone;
       _startController.text = settings.quietHours?.start ?? '22:00';
@@ -77,7 +78,6 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   void dispose() {
-    _nameController.dispose();
     _voiceController.dispose();
     _startController.dispose();
     _endController.dispose();
@@ -89,7 +89,9 @@ class _SettingsPageState extends State<SettingsPage> {
     final current = _repository.settings;
     final draft = NovaAssistantSettings(
       userId: current?.userId,
-      assistantName: _nameController.text,
+      // PUT /settings replaces the whole document: keep the existing name
+      // even though the UI no longer exposes an editable field for it.
+      assistantName: current?.assistantName ?? 'Nova',
       voice: _voiceController.text,
       timezone: _timezoneController.text,
       origin: _repository.origin,
@@ -137,13 +139,6 @@ class _SettingsPageState extends State<SettingsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              _field(
-                key: const Key('settings-name-field'),
-                controller: _nameController,
-                label: 'Nombre del asistente',
-                icon: Icons.face,
-              ),
-              const SizedBox(height: NovaSpacing.sm),
               DropdownButtonFormField<String>(
                 key: const Key('settings-voice-field'),
                 initialValue: _voices.contains(_voiceController.text)
@@ -250,6 +245,16 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
         ],
+        const SizedBox(height: NovaSpacing.lg),
+        NovaSectionHeader(title: 'MANTENIMIENTO'),
+        const SizedBox(height: NovaSpacing.sm),
+        NovaButton(
+          key: const Key('settings-diagnostics-entry'),
+          label: 'Diagnóstico y sincronización',
+          icon: Icons.monitor_heart,
+          variant: NovaButtonVariant.subtle,
+          onPressed: widget.onOpenDiagnostics ?? () {},
+        ),
         const SizedBox(height: NovaSpacing.lg),
         NovaButton(
           key: const Key('settings-save'),

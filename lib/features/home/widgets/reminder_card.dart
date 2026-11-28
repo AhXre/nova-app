@@ -14,16 +14,18 @@ class ReminderCard extends StatelessWidget {
     required this.reminder,
     required this.completed,
     required this.onToggle,
+    this.onTap,
     super.key,
   });
 
   final Reminder reminder;
   final bool completed;
   final VoidCallback onToggle;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return NovaCard(
+    final card = NovaCard(
       padding: const EdgeInsets.all(NovaSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -123,6 +125,17 @@ class ReminderCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+
+    if (onTap == null) return card;
+    return Semantics(
+      button: true,
+      label: 'Editar ${reminder.title}',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: NovaShape.medium,
+        child: card,
       ),
     );
   }

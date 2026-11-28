@@ -14,7 +14,10 @@ import '../../data/repository/nova_repository.dart';
 import '../../data/repository/nova_repository_scope.dart';
 
 class DevicesPage extends StatelessWidget {
-  const DevicesPage({super.key});
+  const DevicesPage({required this.onOpenPairing, super.key});
+
+  /// Opens the pairing sub-page (also available when devices already exist).
+  final VoidCallback onOpenPairing;
 
   @override
   Widget build(BuildContext context) {
@@ -31,6 +34,14 @@ class DevicesPage extends StatelessWidget {
           'Identidad, versión y estado en vivo de tu asistente. '
           'El estado llega desde el backend por WebSocket.',
           style: NovaTypography.bodyMedium.copyWith(color: NovaColors.muted),
+        ),
+        const SizedBox(height: NovaSpacing.lg),
+        NovaButton(
+          key: const Key('devices-pair-button'),
+          label: 'Vincular dispositivo',
+          icon: Icons.qr_code_scanner,
+          height: 48,
+          onPressed: onOpenPairing,
         ),
         const SizedBox(height: NovaSpacing.lg),
         NovaSectionHeader(
@@ -57,9 +68,17 @@ class DevicesPage extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Abre «Vincular» y escanea el QR que muestra tu Raspberry Pi.',
+                  'Escanea el QR que muestra tu Raspberry Pi.',
                   style: NovaTypography.caption.copyWith(color: NovaColors.muted),
                   textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: NovaSpacing.sm),
+                NovaButton(
+                  key: const Key('devices-empty-pair-button'),
+                  label: 'Vincular dispositivo',
+                  icon: Icons.qr_code_scanner,
+                  height: 44,
+                  onPressed: onOpenPairing,
                 ),
               ],
             ),

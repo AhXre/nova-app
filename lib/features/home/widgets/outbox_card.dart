@@ -4,13 +4,28 @@ import '../../../core/theme/nova_colors.dart';
 import '../../../core/theme/nova_spacing.dart';
 import '../../../core/theme/nova_typography.dart';
 import '../../../core/widgets/nova_card.dart';
+import '../../../data/repository/nova_repository_scope.dart';
 
 class OutboxCard extends StatelessWidget {
   const OutboxCard({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final repository = NovaRepositoryScope.maybeOf(context);
+    final pending = repository?.pendingCount ?? 0;
+    final online = repository?.isOnline ?? true;
+    final title = !online
+        ? 'Sin conexión • ${pending > 0 ? 'Cambios pendientes' : 'outbox local'}'
+        : (pending > 0
+            ? 'Cambios pendientes ($pending)'
+            : 'Sincronizado • SQLite al día');
+    final subtitle = pending > 0
+        ? '$pending operación(es) en la bandeja de salida'
+        : 'Buffer vacío (0 pendientes)';
+    final color = pending > 0 || !online ? NovaColors.secondary : NovaColors.primary;
+
     return NovaCard(
+      key: const Key('outbox-card'),
       padding: const EdgeInsets.symmetric(
         horizontal: NovaSpacing.margin,
         vertical: NovaSpacing.sm,
@@ -25,10 +40,10 @@ class OutboxCard extends StatelessWidget {
               color: NovaColors.surface,
               shape: BoxShape.circle,
             ),
-            child: const Icon(
-              Icons.cloud_done,
+            child: Icon(
+              online ? Icons.cloud_done : Icons.cloud_off,
               size: 18,
-              color: NovaColors.primary,
+              color: color,
             ),
           ),
           const SizedBox(width: NovaSpacing.sm),
@@ -36,13 +51,10 @@ class OutboxCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(
-                  'Sincronizado • SQLite al día',
-                  style: NovaTypography.labelSmall,
-                ),
+                Text(title, style: NovaTypography.labelSmall),
                 const SizedBox(height: 2),
                 Text(
-                  'Cursor #428 • Buffer vacío (0 pendientes)',
+                  subtitle,
                   style: NovaTypography.caption.copyWith(color: NovaColors.muted),
                 ),
               ],
@@ -51,10 +63,7 @@ class OutboxCard extends StatelessWidget {
           Container(
             width: 10,
             height: 10,
-            decoration: const BoxDecoration(
-              color: NovaColors.primary,
-              shape: BoxShape.circle,
-            ),
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
           ),
         ],
       ),
