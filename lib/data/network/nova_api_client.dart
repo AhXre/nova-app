@@ -11,6 +11,9 @@ import 'nova_token_store.dart';
 
 enum _Bearer { none, user, device }
 
+/// Every 2xx status is a success, including 200 retries and 201 creations.
+bool _isSuccess(int status) => status >= 200 && status < 300;
+
 class NovaDeviceTokens {
   const NovaDeviceTokens({required this.accessToken, required this.deviceId});
 
@@ -189,7 +192,7 @@ class NovaApiClient {
       '/auth/refresh',
       body: <String, dynamic>{'refresh_token': refreshToken},
     );
-    if (response.statusCode >= 200 && response.statusCode < 300) {
+    if (_isSuccess(response.statusCode)) {
       final data = _decode(response);
       final access = data['access_token']?.toString() ?? '';
       final refresh = data['refresh_token']?.toString() ?? refreshToken;
@@ -243,7 +246,7 @@ class NovaApiClient {
       NovaApiConfig.deviceRefreshPath,
       bearer: _Bearer.device,
     );
-    if (response.statusCode < 200 || response.statusCode >= 300) {
+    if (!_isSuccess(response.statusCode)) {
       throw novaExceptionFromStatus(
         response.statusCode,
         _decode(response)['detail']?.toString() ??
@@ -286,7 +289,7 @@ class NovaApiClient {
     http.Response response, {
     String fallback = 'No se pudo completar la solicitud.',
   }) {
-    if (response.statusCode >= 200 && response.statusCode < 300) return;
+    if (_isSuccess(response.statusCode)) return;
     final data = _decode(response);
     final detail = data['detail']?.toString();
     throw novaExceptionFromStatus(response.statusCode, detail ?? fallback);
@@ -370,7 +373,7 @@ class NovaApiClient {
       '/auth/logout',
       body: <String, dynamic>{'refresh_token': refresh},
     );
-    if (response.statusCode >= 200 && response.statusCode < 300) return;
+    if (_isSuccess(response.statusCode)) return;
     throw novaExceptionFromStatus(
       response.statusCode,
       _decode(response)['detail']?.toString() ?? 'No se pudo cerrar la sesión.',

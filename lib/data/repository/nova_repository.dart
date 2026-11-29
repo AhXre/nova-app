@@ -89,6 +89,8 @@ class NovaRepository extends ChangeNotifier {
   bool _replaying = false;
   String? _deviceId;
   String? _lastReminderId;
+  static const int _seenFireIdLimit = 200;
+  final Set<String> _seenFireIds = <String>{};
 
   List<PairedDevice> get devices => List<PairedDevice>.unmodifiable(_devices);
   NovaAssistantSettings? get settings => _settings;
@@ -177,6 +179,7 @@ class NovaRepository extends ChangeNotifier {
     _settings = NovaAssistantSettings.defaults(_origin);
     _settingsMessage = null;
     _lastReminderId = null;
+    _clearSeenFireIds();
     _setPairingStatus(PairingStatus.idle, null);
   }
 
@@ -458,6 +461,16 @@ class NovaRepository extends ChangeNotifier {
   /// Handles `device.state`, `device.updated`, `settings.updated`, `reminder.fired`.
   void handleRemoteEvent(NovaEvent event) => _onRemoteEvent(event);
 
+  /// The backend republishes `reminder.fired` for idempotent retries. A plain
+  /// Set literal keeps insertion order, so evicting `first` drops the oldest.
+  void _rememberFireId(String fireId) {
+    if (_seenFireIds.add(fireId) && _seenFireIds.length > _seenFireIdLimit) {
+      _seenFireIds.remove(_seenFireIds.first);
+    }
+  }
+
+  void _clearSeenFireIds() => _seenFireIds.clear();
+
   void _onRemoteEvent(NovaEvent event) {
     switch (event.type) {
       case 'device.state':
@@ -514,12 +527,20 @@ class NovaRepository extends ChangeNotifier {
         _settingsMessage = null;
         notifyListeners();
       case 'reminder.fired':
+        final fireId = event.payload['fire_id']?.toString();
+        // Old events have no fire_id; keep notifying those as before.
+        if (fireId != null && fireId.isNotEmpty) {
+          if (_seenFireIds.contains(fireId)) return;
+          _rememberFireId(fireId);
+        }
         _lastReminderId = event.payload['reminder_id']?.toString();
         notifyListeners();
     }
   }
 
   Future<void> handleDeviceRevoked() async {
+    // Dedupe is device/user scoped: a freshly paired device must see replays.
+    _clearSeenFireIds();
     if (_deviceId == null && _pairingStatus == PairingStatus.pairingRequired) {
       return;
     }
@@ -533,6 +554,7 @@ class NovaRepository extends ChangeNotifier {
   }
 
   void handleUserSessionExpired() {
+    _clearSeenFireIds();
     _isUserAuthenticated = false;
     _setPairingStatus(
       PairingStatus.error,
