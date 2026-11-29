@@ -113,7 +113,9 @@ http.Response jsonResponse(Object body, [int status = 200]) {
 
 Future<void> tapVisible(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
-  await tester.pump();
+  // A jump to the end of a scroll view leaves a driven scroll activity that
+  // ignores pointers until it settles; wait before dispatching the tap.
+  await tester.pumpAndSettle();
   await tester.tap(finder);
   await tester.pumpAndSettle();
 }

@@ -8,6 +8,7 @@ import '../../core/theme/nova_spacing.dart';
 import '../../core/theme/nova_typography.dart';
 import '../../core/widgets/nova_button.dart';
 import '../../core/widgets/nova_card.dart';
+import '../../core/widgets/nova_key_value_row.dart';
 import '../../core/widgets/nova_section_header.dart';
 import '../../core/widgets/nova_status_pill.dart';
 import '../../data/config/nova_api_config.dart';
@@ -20,6 +21,12 @@ const List<String> _voices = <String>[
   'es-MX-piper',
   'en-US-piper',
 ];
+
+/// Budget only: stage timings stay local to the device and are never received,
+/// invented or exported by this app.
+const String _performanceMeasurementStatus =
+    'Las mediciones por etapa se registran localmente en el dispositivo; '
+    'esta app no recibe ni exporta medidas';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -287,6 +294,38 @@ class _SettingsPageState extends State<SettingsPage> {
               : 'Guardar ajustes',
           icon: Icons.save,
           onPressed: _save,
+        ),
+        const SizedBox(height: NovaSpacing.lg),
+        const NovaSectionHeader(
+          key: Key('settings-performance-section'),
+          title: 'Rendimiento',
+          hint: 'Presupuesto en modo en línea; el modo degradado se registra por separado.',
+        ),
+        const SizedBox(height: NovaSpacing.sm),
+        NovaCard(
+          key: const Key('settings-performance-card'),
+          padding: const EdgeInsets.all(NovaSpacing.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              const NovaKeyValueRow(label: 'Fin de voz (VAD)', value: '300 ms'),
+              const NovaKeyValueRow(label: 'STT streaming', value: '700 ms'),
+              const NovaKeyValueRow(label: 'NLU + validación', value: '900 ms'),
+              const NovaKeyValueRow(label: 'Habilidad', value: '200 ms'),
+              const NovaKeyValueRow(
+                label: 'TTS primera frase',
+                value: '500 ms',
+              ),
+              const NovaKeyValueRow(label: 'Suma de etapas', value: '2600 ms'),
+              const NovaKeyValueRow(label: 'Meta en línea', value: '< 3000 ms'),
+              const SizedBox(height: NovaSpacing.xs),
+              Text(
+                _performanceMeasurementStatus,
+                key: const Key('settings-performance-status'),
+                style: NovaTypography.caption.copyWith(color: NovaColors.muted),
+              ),
+            ],
+          ),
         ),
       ],
     );
