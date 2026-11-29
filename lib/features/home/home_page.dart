@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/models/nova_voice_state.dart';
 import '../../data/models/reminder.dart';
 import '../../data/repository/nova_repository_scope.dart';
+import 'widgets/conversation_history_sheet.dart';
 import 'widgets/device_status_card.dart';
 import 'widgets/outbox_card.dart';
 import 'widgets/reminders_sheet.dart';
@@ -55,12 +58,29 @@ class _HomePageState extends State<HomePage> {
           onStateChanged: (NovaVoiceState state) {
             setState(() => _selectedState = state);
           },
+          onOpenHistory: _openConversationHistory,
         ),
         const SizedBox(height: 24),
         const OutboxCard(),
         const SizedBox(height: 24),
         RemindersSummaryCard(onTap: _openReminders),
       ],
+    );
+  }
+
+  void _openConversationHistory() {
+    // Opening the chat is the explicit catch-up point for `turn` changes;
+    // the sheet listens to the repository and rebuilds when they arrive.
+    final repository = NovaRepositoryScope.of(context);
+    unawaited(repository.syncChanges());
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => NovaRepositoryScope(
+        repository: repository,
+        child: const ConversationHistorySheet(),
+      ),
     );
   }
 

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../config/nova_api_config.dart';
 import '../models/assistant_settings.dart';
+import '../models/conversation_turn.dart';
 import '../models/paired_device.dart';
 import '../network/nova_api_client.dart';
 import '../network/nova_api_exception.dart';
@@ -92,6 +93,16 @@ class NovaRepository extends ChangeNotifier {
   static const int _seenFireIdLimit = 200;
   final Set<String> _seenFireIds = <String>{};
 
+  /// Conversation history comes only from `/sync` `turn` changes. It is kept
+  /// ordered by `created_at` and capped to the display limit of 200 turns;
+  /// dedupe is by `aggregate_id`, never by change id or version.
+  static const int maxVisibleTurns = 200;
+  static const String initialSyncCursor = '0';
+  final List<NovaTurn> _turns = <NovaTurn>[];
+  final Set<String> _seenTurnIds = <String>{};
+  String _syncCursor = initialSyncCursor;
+  bool _syncingChanges = false;
+
   List<PairedDevice> get devices => List<PairedDevice>.unmodifiable(_devices);
   NovaAssistantSettings? get settings => _settings;
   PairingStatus get pairingStatus => _pairingStatus;
@@ -104,6 +115,11 @@ class NovaRepository extends ChangeNotifier {
   int get pendingCount => outbox.count;
   String? get lastReminderId => _lastReminderId;
   NovaOrigin get origin => _origin;
+
+  /// Chat bubbles consumed by both phone and desktop. At most 200 interactions
+  /// are exposed, oldest first.
+  List<NovaTurn> get turns => List<NovaTurn>.unmodifiable(_turns);
+  String get syncCursor => _syncCursor;
 
   PairedDevice? deviceById(String id) {
     for (final device in _devices) {
@@ -180,6 +196,7 @@ class NovaRepository extends ChangeNotifier {
     _settingsMessage = null;
     _lastReminderId = null;
     _clearSeenFireIds();
+    _clearConversation();
     _setPairingStatus(PairingStatus.idle, null);
   }
 
@@ -419,6 +436,8 @@ class NovaRepository extends ChangeNotifier {
         }
       }
       if (outbox.isEmpty && _deviceId != null) await connectEvents();
+      // Catch-up after replay; syncChanges is a no-op when offline or signed out.
+      await syncChanges();
     } finally {
       _replaying = false;
       notifyListeners();
@@ -470,6 +489,81 @@ class NovaRepository extends ChangeNotifier {
   }
 
   void _clearSeenFireIds() => _seenFireIds.clear();
+
+  /// Applies `aggregate_type == "turn"` changes from `/sync`. The cursor moves
+  /// forward only after every change in the page has been applied; failures
+  /// leave both the cursor and the already-applied turns intact, so the next
+  /// attempt dedupes by `aggregate_id`.
+  Future<void> syncChanges() async {
+    if (_syncingChanges || !_isOnline) return;
+    final access = await tokens.readUserAccess();
+    if (access == null || access.isEmpty) return;
+    _syncingChanges = true;
+    try {
+      final page = await api.syncPage(_syncCursor);
+      _applyTurnChanges(page.changes);
+      if (_isNewerCursor(page.nextCursor)) {
+        _syncCursor = page.nextCursor;
+        notifyListeners();
+      }
+    } on NovaApiException catch (error) {
+      if (error.kind == NovaApiErrorKind.authentication) {
+        handleUserSessionExpired();
+      }
+      // Network/server failures keep the previous cursor for the next replay.
+    } on Object {
+      // A malformed page must not consume the cursor.
+    } finally {
+      _syncingChanges = false;
+    }
+  }
+
+  bool _isNewerCursor(String next) {
+    final candidate = int.tryParse(next);
+    final current = int.tryParse(_syncCursor);
+    if (candidate == null || current == null) return next != _syncCursor;
+    return candidate > current;
+  }
+
+  void _applyTurnChanges(List<Map<String, dynamic>> changes) {
+    final additions = <NovaTurn>[];
+    for (final change in changes) {
+      if (change['aggregate_type']?.toString() != 'turn') continue;
+      final payload = change['payload'] is Map<String, dynamic>
+          ? Map<String, dynamic>.from(change['payload'] as Map<String, dynamic>)
+          : <String, dynamic>{};
+      final fromAggregate = change['aggregate_id']?.toString();
+      final rawId = fromAggregate != null && fromAggregate.isNotEmpty
+          ? fromAggregate
+          : (payload['id'] ?? payload['turn_id'])?.toString();
+      if (rawId == null || rawId.isEmpty || _seenTurnIds.contains(rawId)) {
+        continue;
+      }
+      final turn = NovaTurn.fromSyncChange(change);
+      if (!_seenTurnIds.add(turn.id)) continue;
+      additions.add(turn);
+    }
+    if (additions.isEmpty) return;
+
+    _turns
+      ..addAll(additions)
+      ..sort(_compareTurns);
+    if (_turns.length > maxVisibleTurns) {
+      _turns.removeRange(0, _turns.length - maxVisibleTurns);
+    }
+    notifyListeners();
+  }
+
+  int _compareTurns(NovaTurn a, NovaTurn b) {
+    final byDate = a.createdAt.compareTo(b.createdAt);
+    return byDate != 0 ? byDate : a.id.compareTo(b.id);
+  }
+
+  void _clearConversation() {
+    _turns.clear();
+    _seenTurnIds.clear();
+    _syncCursor = initialSyncCursor;
+  }
 
   void _onRemoteEvent(NovaEvent event) {
     switch (event.type) {
@@ -555,6 +649,7 @@ class NovaRepository extends ChangeNotifier {
 
   void handleUserSessionExpired() {
     _clearSeenFireIds();
+    _clearConversation();
     _isUserAuthenticated = false;
     _setPairingStatus(
       PairingStatus.error,
@@ -570,6 +665,7 @@ class NovaRepository extends ChangeNotifier {
     // to bring the live event stream back after the network returns.
     unawaited(replayOutbox());
     unawaited(connectEvents());
+    unawaited(syncChanges());
   }
 
   void _setPairingStatus(PairingStatus status, String? message) {

@@ -4,6 +4,7 @@ import '../../../core/theme/nova_colors.dart';
 import '../../../core/theme/nova_shape.dart';
 import '../../../core/theme/nova_spacing.dart';
 import '../../../core/theme/nova_typography.dart';
+import '../../../core/widgets/nova_button.dart';
 import '../../../core/widgets/nova_card.dart';
 import '../../../core/widgets/nova_face.dart';
 import '../../../core/widgets/nova_state_tile.dart';
@@ -13,11 +14,13 @@ class VoiceCard extends StatelessWidget {
   const VoiceCard({
     required this.state,
     required this.onStateChanged,
+    required this.onOpenHistory,
     super.key,
   });
 
   final NovaVoiceState state;
   final ValueChanged<NovaVoiceState> onStateChanged;
+  final VoidCallback onOpenHistory;
 
   @override
   Widget build(BuildContext context) {
@@ -65,6 +68,15 @@ class VoiceCard extends StatelessWidget {
                       fontStyle: FontStyle.italic,
                       height: 1.5,
                     ),
+                  ),
+                  const SizedBox(height: NovaSpacing.sm),
+                  NovaButton(
+                    key: const Key('voice-history-button'),
+                    label: 'Ver historial de conversación',
+                    icon: Icons.chat_bubble_outline,
+                    variant: NovaButtonVariant.subtle,
+                    height: 40,
+                    onPressed: onOpenHistory,
                   ),
                 ],
               ),

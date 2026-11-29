@@ -21,6 +21,18 @@ class NovaDeviceTokens {
   final String deviceId;
 }
 
+/// One page of `/sync`. `nextCursor` mirrors the backend `next_cursor`, so the
+/// repository only advances its stored cursor after applying the page.
+class NovaSyncPage {
+  const NovaSyncPage({
+    required this.changes,
+    required this.nextCursor,
+  });
+
+  final List<Map<String, dynamic>> changes;
+  final String nextCursor;
+}
+
 /// Small REST client for all `/api/v1` endpoints used by the apps.
 ///
 /// A 401 on a bearer-protected call triggers one refresh and a single retry.
@@ -496,7 +508,15 @@ class NovaApiClient {
     return NovaAssistantSettings.fromJson(_decode(response));
   }
 
-  Future<List<Map<String, dynamic>>> sync(String cursor) async {
+  /// Backwards-compatible read of `/sync`; callers that need to persist the
+  /// cursor should use [syncPage] instead.
+  Future<List<Map<String, dynamic>>> sync(String cursor) async =>
+      (await syncPage(cursor)).changes;
+
+  /// GET `/sync?since=<cursor>` with the user bearer, including `next_cursor`.
+  /// Older/mocked payloads without `next_cursor` fall back to the largest
+  /// change id, which is what the backend uses as the cursor.
+  Future<NovaSyncPage> syncPage(String cursor) async {
     final response = await _request(
       'GET',
       '/sync?since=${Uri.encodeComponent(cursor)}',
@@ -505,8 +525,20 @@ class NovaApiClient {
     _ensureSuccess(response, fallback: 'No se pudo sincronizar.');
     final data = _decode(response);
     final changes = data['changes'] ?? data['items'];
-    if (changes is! List) return <Map<String, dynamic>>[];
-    return changes.whereType<Map<String, dynamic>>().toList();
+    final list = changes is List
+        ? changes.whereType<Map<String, dynamic>>().toList()
+        : <Map<String, dynamic>>[];
+
+    final rawNext = data['next_cursor'];
+    if (rawNext != null) {
+      return NovaSyncPage(changes: list, nextCursor: rawNext.toString());
+    }
+    var highest = int.tryParse(cursor) ?? 0;
+    for (final change in list) {
+      final id = int.tryParse(change['id']?.toString() ?? '');
+      if (id != null && id > highest) highest = id;
+    }
+    return NovaSyncPage(changes: list, nextCursor: highest.toString());
   }
 
   Future<void> patchDeviceState(String state, {String? appVersion}) async {

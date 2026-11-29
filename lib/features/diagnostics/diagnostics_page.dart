@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/nova_colors.dart';
@@ -39,7 +41,12 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         key: const Key('diagnostics-force-sync'),
         label: 'Forzar sincronización inmediata',
         icon: Icons.sync,
-        onPressed: canUseNetwork ? () => repository.replayOutbox() : null,
+        onPressed: canUseNetwork
+            ? () {
+                unawaited(repository.replayOutbox());
+                unawaited(repository.syncChanges());
+              }
+            : null,
       ),
       NovaButton(
         key: const Key('diagnostics-download-report'),
