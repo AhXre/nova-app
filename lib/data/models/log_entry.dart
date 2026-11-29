@@ -1,4 +1,4 @@
-enum LogCategory { webSocket, sync, reminders }
+enum LogCategory { webSocket, sync, reminders, error, health }
 
 class LogEntry {
   const LogEntry({
@@ -17,6 +17,9 @@ class LogEntry {
     if (filterIndex == 0) return true;
     if (filterIndex == 1) return categories.contains(LogCategory.webSocket);
     if (filterIndex == 2) return categories.contains(LogCategory.sync);
-    return categories.contains(LogCategory.reminders);
+    if (filterIndex == 3) return categories.contains(LogCategory.reminders);
+    if (filterIndex == 4) return categories.contains(LogCategory.error);
+    if (filterIndex == 5) return categories.contains(LogCategory.health);
+    return false;
   }
 }

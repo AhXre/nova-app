@@ -71,6 +71,9 @@ class _NovaAppState extends State<NovaApp> {
     _repository = widget.repository ?? NovaRepository.createDefault();
     _repository.addListener(_onRepositoryChanged);
     unawaited(_repository.restore());
+    // Passive startup probe of the existing /health route. It only feeds the
+    // degraded banner; the repository never publishes state from the app.
+    unawaited(_repository.checkHealth());
   }
 
   @override

@@ -30,6 +30,12 @@ enum PairingStatus {
   error,
 }
 
+/// Health of the app's own passive `/health` probe. `degraded` is an app-side
+/// signal only: it never becomes an eighth device state and is never published.
+enum NovaHealthStatus { unknown, healthy, degraded }
+
+bool _isErrorState(String? state) => state?.toUpperCase() == 'ERROR';
+
 /// A local fire notification shown by the app while it is open. Deduplication
 /// is by the backend `fire_id`, never by reminder id.
 class NovaFireEvent {
@@ -158,6 +164,8 @@ class NovaRepository extends ChangeNotifier {
   String? _message;
   String? _settingsMessage;
   bool _isOnline = true;
+  NovaHealthStatus _healthStatus = NovaHealthStatus.unknown;
+  NovaHealthProbe? _lastHealthProbe;
   bool _isUserAuthenticated = false;
   bool _replaying = false;
   String? _deviceId;
@@ -196,6 +204,30 @@ class NovaRepository extends ChangeNotifier {
   String? get pairingMessage => _message;
   String? get settingsMessage => _settingsMessage;
   bool get isOnline => _isOnline;
+
+  /// Health is derived from the passive probe *and* the existing connectivity
+  /// signal. Offline always means degraded, even if the last probe was healthy.
+  NovaHealthStatus get healthStatus => _isOnline
+      ? _healthStatus
+      : NovaHealthStatus.degraded;
+  NovaHealthProbe? get lastHealthProbe => _lastHealthProbe;
+  bool get isDegraded => healthStatus == NovaHealthStatus.degraded;
+  String get healthLabel => switch (healthStatus) {
+    NovaHealthStatus.healthy => 'Saludable',
+    NovaHealthStatus.degraded => 'Degradado',
+    NovaHealthStatus.unknown => 'Sin verificar',
+  };
+
+  /// Persistent, passive explanation of an authoritative `device.state=ERROR`.
+  /// It uses only signals already present on the device projection: `state` and
+  /// `last_seen_at`. There is no restart channel in WSS/REST, so no restart
+  /// count or event is inferred here.
+  String? get deviceErrorMessage {
+    if (!_isErrorState(lastState)) return null;
+    final seen = lastSeenAt?.toLocal().toString() ?? 'desconocida';
+    return 'El dispositivo está en ERROR (última conexión: $seen).';
+  }
+
   bool get isUserAuthenticated => _isUserAuthenticated;
   bool get isDevicePaired => _deviceId != null;
   String? get deviceId => _deviceId;
@@ -278,6 +310,43 @@ class NovaRepository extends ChangeNotifier {
       ]);
     }
     if (_isOnline && outbox.isNotEmpty) await replayOutbox();
+  }
+
+  /// Refreshes the passive health signal. The app only observes: no state is
+  /// published, no API mutation is made and the `/sync` cursor is untouched.
+  /// A connectivity short-circuit never issues an HTTP request.
+  Future<NovaHealthProbe> checkHealth() async {
+    final online = await connectivity.isOnline();
+    _isOnline = online;
+    final probe = online
+        ? await api.probeHealth()
+        : const NovaHealthProbe(
+          healthy: false,
+          statusCode: null,
+          attempts: 0,
+        );
+    final next = online && probe.healthy
+        ? NovaHealthStatus.healthy
+        : NovaHealthStatus.degraded;
+    final changed = _healthStatus != next;
+    _lastHealthProbe = probe;
+    _healthStatus = next;
+    if (changed) {
+      final detail = !online
+          ? 'sin conexión'
+          : 'HTTP ${probe.statusCode ?? 'sin respuesta'}, '
+              '${probe.attempts} intento(s)';
+      _log(
+        'HEALTH',
+        'GET /health -> ${next.name}: $detail',
+        <LogCategory>{
+          LogCategory.health,
+          if (next == NovaHealthStatus.degraded) LogCategory.error,
+        },
+      );
+    }
+    notifyListeners();
+    return probe;
   }
 
   Future<void> signIn(String email, String password) async {
@@ -1348,6 +1417,8 @@ class NovaRepository extends ChangeNotifier {
     unawaited(replayOutbox());
     unawaited(connectEvents());
     unawaited(syncChanges());
+    // Re-probe so a degraded banner can clear once the network is back.
+    unawaited(checkHealth());
   }
 
   void _setPairingStatus(PairingStatus status, String? message) {
@@ -1357,11 +1428,22 @@ class NovaRepository extends ChangeNotifier {
   }
 
   void _updateDevice(PairedDevice updated) {
+    final wasError = _isErrorState(deviceById(updated.id)?.lastState);
     _devices = _devices
         .map(
           (PairedDevice device) => device.id == updated.id ? updated : device,
         )
         .toList();
+    if (_isErrorState(updated.lastState) && !wasError) {
+      // Only the already-known state and timestamp are recorded. No reason,
+      // restart count or local inference is added to the log or the UI.
+      final seen = updated.lastSeenAt?.toUtc().toIso8601String() ?? '—';
+      _log(
+        'ERROR',
+        'device.state=ERROR última conexión=$seen',
+        <LogCategory>{LogCategory.error},
+      );
+    }
     notifyListeners();
   }
 

@@ -40,6 +40,18 @@ class DiagnosticsPage extends StatefulWidget {
 
 class _DiagnosticsPageState extends State<DiagnosticsPage> {
   int _logFilter = 0;
+  bool _healthChecked = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_healthChecked) return;
+    _healthChecked = true;
+    // Refresh the passive probe when diagnostics opens; this only feeds the
+    // report and banner, never device state.
+    final repository = NovaRepositoryScope.maybeOf(context);
+    if (repository != null) unawaited(repository.checkHealth());
+  }
 
   Future<void> _exportReport(NovaRepository repository) async {
     final exporter = widget.exporter ?? const NovaPathProviderExporter();
@@ -53,7 +65,10 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       'origin': repository.origin.wireValue,
       'device_id': repository.deviceId,
       'device_name': paired?.name,
+      'health': repository.healthStatus.name,
+      'health_probe': repository.lastHealthProbe?.toJson(),
       'app_state': repository.lastState,
+      'last_state': repository.lastState,
       'last_seen_at': repository.lastSeenAt?.toUtc().toIso8601String(),
       'sync_cursor': repository.syncCursor,
       'outbox_pending': repository.pendingCount,
@@ -142,6 +157,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                 subtitle: '${repository.lastState ?? 'Sin estado'} • '
                     '${paired?.appVersion ?? NovaAppInfo.appVersion}',
                 rows: <MapEntry<String, String>>[
+                  MapEntry<String, String>('Salud', repository.healthLabel),
                   MapEntry<String, String>('Último estado', repository.lastState ?? '—'),
                   MapEntry<String, String>('Última conexión', lastSeen),
                   MapEntry<String, String>(
@@ -516,6 +532,8 @@ class _EventLog extends StatelessWidget {
     'WebSocket',
     'Sync / Cursor',
     'Recordatorios',
+    'Errores',
+    'Salud',
   ];
 
   final List<LogEntry> entries;

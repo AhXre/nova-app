@@ -12,8 +12,35 @@ import 'nova_token_store.dart';
 
 enum _Bearer { none, user, device }
 
+/// Canonical health-probe timeout from the robustness contract (Epic 11 §3.1).
+/// Overridable in tests; production builds always use the 3 s value.
+const Duration novaHealthProbeTimeout = Duration(seconds: 3);
+
 /// Every 2xx status is a success, including 200 retries and 201 creations.
 bool _isSuccess(int status) => status >= 200 && status < 300;
+
+/// Passive result of probing the existing `GET /api/v1/health` route.
+///
+/// `attempts` is the number of HTTP attempts actually made (1 on first
+/// success, 2 when the single retry was needed). A connectivity short-circuit
+/// makes no request and reports 0 attempts.
+class NovaHealthProbe {
+  const NovaHealthProbe({
+    required this.healthy,
+    required this.statusCode,
+    required this.attempts,
+  });
+
+  final bool healthy;
+  final int? statusCode;
+  final int attempts;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'healthy': healthy,
+    'status_code': statusCode,
+    'attempts': attempts,
+  };
+}
 
 class NovaDeviceTokens {
   const NovaDeviceTokens({required this.accessToken, required this.deviceId});
@@ -45,6 +72,7 @@ class NovaApiClient {
     NovaTokenStore? tokenStore,
     this.onDeviceRevoked,
     this.onUserSessionExpired,
+    this.healthTimeout = novaHealthProbeTimeout,
   }) : _http = httpClient ?? http.Client(),
        _baseUrl = (baseUrl ?? NovaApiConfig.baseUrl).replaceFirst(
          RegExp(r'/+$'),
@@ -55,6 +83,9 @@ class NovaApiClient {
   final http.Client _http;
   final String _baseUrl;
   final NovaTokenStore _tokens;
+
+  /// Timeout for each health attempt; the default is the canonical 3 s.
+  final Duration healthTimeout;
 
   /// Assigned by the repository so auth recovery can invalidate UI state.
   void Function()? onDeviceRevoked;
@@ -306,6 +337,36 @@ class NovaApiClient {
     final data = _decode(response);
     final detail = data['detail']?.toString();
     throw novaExceptionFromStatus(response.statusCode, detail ?? fallback);
+  }
+
+  /// Passive probe of the existing `GET /api/v1/health` route.
+  ///
+  /// No bearer, no payload and no new endpoint. Each attempt has the canonical
+  /// 3 s timeout and a failed attempt is retried exactly once; transport errors,
+  /// timeouts and non-2xx statuses all count as an unhealthy attempt. The
+  /// result is data only: the app never publishes state or mutates the server.
+  Future<NovaHealthProbe> probeHealth() async {
+    int? lastStatus;
+    for (var attempt = 1; attempt <= 2; attempt++) {
+      try {
+        final response = await _sendOnce('GET', '/health').timeout(healthTimeout);
+        lastStatus = response.statusCode;
+        if (_isSuccess(lastStatus)) {
+          return NovaHealthProbe(
+            healthy: true,
+            statusCode: lastStatus,
+            attempts: attempt,
+          );
+        }
+      } on Object {
+        // Timeouts and transport failures fall through to the single retry.
+      }
+    }
+    return NovaHealthProbe(
+      healthy: false,
+      statusCode: lastStatus,
+      attempts: 2,
+    );
   }
 
   /// Creates an account. Registration does not issue tokens; the caller signs

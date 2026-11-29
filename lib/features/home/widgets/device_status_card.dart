@@ -21,6 +21,7 @@ class DeviceStatusCard extends StatelessWidget {
     final current = device ?? repository?.devices.firstOrNull;
     final state = current?.voiceState;
     final online = current?.isOnline() ?? false;
+    final deviceError = repository?.deviceErrorMessage;
 
     return NovaCard(
       padding: const EdgeInsets.all(NovaSpacing.md),
@@ -87,6 +88,16 @@ class DeviceStatusCard extends StatelessWidget {
                   label: state?.label ?? current?.lastState ?? 'Sin estado',
                   color: state?.color ?? NovaColors.muted,
                 ),
+                if (deviceError != null) ...<Widget>[
+                  const SizedBox(height: 4),
+                  Text(
+                    deviceError,
+                    key: const Key('device-error-inline'),
+                    style: NovaTypography.caption.copyWith(
+                      color: NovaColors.error,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
