@@ -12,23 +12,58 @@ import '../../../data/models/nova_voice_state.dart';
 
 class VoiceCard extends StatelessWidget {
   const VoiceCard({
-    required this.state,
-    required this.onStateChanged,
+    required this.deviceState,
+    required this.previewState,
+    required this.onPreviewChanged,
     required this.onOpenHistory,
     super.key,
   });
 
-  final NovaVoiceState state;
-  final ValueChanged<NovaVoiceState> onStateChanged;
+  /// Authoritative state mirrored from `device.state` / `PairedDevice.voiceState`.
+  /// `null` means the backend has not reported a state yet; the card then shows
+  /// a neutral face labelled as "sin datos" instead of pretending it is live.
+  final NovaVoiceState? deviceState;
+
+  /// Local-only selection for the seven-state demo gallery.
+  final NovaVoiceState previewState;
+
+  /// Changes only [previewState]. It never publishes `state.changed`, calls
+  /// `PATCH /devices/me/state` or alters the live face.
+  final ValueChanged<NovaVoiceState> onPreviewChanged;
+
   final VoidCallback onOpenHistory;
 
   @override
   Widget build(BuildContext context) {
+    final liveState = deviceState;
+
     return NovaCard(
       padding: const EdgeInsets.all(NovaSpacing.lg),
       child: Column(
         children: <Widget>[
-          NovaFace(state: state),
+          Semantics(
+            container: true,
+            label: liveState == null
+                ? 'Estado real del dispositivo desconocido'
+                : 'Estado real del dispositivo: ${liveState.label}',
+            child: Column(
+              children: <Widget>[
+                NovaFace(
+                  key: const Key('voice-live-face'),
+                  state: liveState ?? NovaVoiceState.espera,
+                ),
+                const SizedBox(height: NovaSpacing.xs),
+                Text(
+                  liveState == null
+                      ? 'Estado real: sin datos del dispositivo'
+                      : 'Estado real: ${liveState.label}',
+                  style: NovaTypography.labelSmall.copyWith(
+                    color: NovaColors.primary,
+                  ),
+                ),
+              ],
+            ),
+          ),
           const SizedBox(height: NovaSpacing.md),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 384),
@@ -83,9 +118,9 @@ class VoiceCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: NovaSpacing.lg),
-          _StateMatrix(state: state, onStateChanged: onStateChanged),
+          _StateMatrix(state: previewState, onPreviewChanged: onPreviewChanged),
           const SizedBox(height: NovaSpacing.md),
-          _StateDetail(state: state),
+          _StateDetail(state: previewState),
         ],
       ),
     );
@@ -93,10 +128,10 @@ class VoiceCard extends StatelessWidget {
 }
 
 class _StateMatrix extends StatelessWidget {
-  const _StateMatrix({required this.state, required this.onStateChanged});
+  const _StateMatrix({required this.state, required this.onPreviewChanged});
 
   final NovaVoiceState state;
-  final ValueChanged<NovaVoiceState> onStateChanged;
+  final ValueChanged<NovaVoiceState> onPreviewChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -107,7 +142,7 @@ class _StateMatrix extends StatelessWidget {
           children: <Widget>[
             Expanded(
               child: Text(
-                'ESTADOS DEL SISTEMA',
+                'GALERÍA DE ESTADOS',
                 style: NovaTypography.labelSmall.copyWith(
                   color: NovaColors.muted,
                   letterSpacing: 0.8,
@@ -122,15 +157,26 @@ class _StateMatrix extends StatelessWidget {
               ),
               child: Text(
                 '7 canónicos',
-                style: NovaTypography.caption.copyWith(color: NovaColors.primary),
+                style: NovaTypography.caption.copyWith(
+                  color: NovaColors.primary,
+                ),
               ),
             ),
           ],
         ),
         const SizedBox(height: 4),
-        Text('Toca una cara para cambiar', style: NovaTypography.caption),
+        Text(
+          'Vista previa — no cambia el estado del dispositivo',
+          style: NovaTypography.caption.copyWith(color: NovaColors.primary),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          'Toca una cara para verla en detalle',
+          style: NovaTypography.caption.copyWith(color: NovaColors.muted),
+        ),
         const SizedBox(height: NovaSpacing.sm),
         GridView.count(
+          key: const Key('voice-preview-gallery'),
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           crossAxisCount: 4,
@@ -140,9 +186,10 @@ class _StateMatrix extends StatelessWidget {
           children: <Widget>[
             for (final item in NovaVoiceState.values)
               NovaStateTile(
+                key: Key('voice-preview-tile-${item.name}'),
                 state: item,
                 selected: item == state,
-                onTap: () => onStateChanged(item),
+                onTap: () => onPreviewChanged(item),
               ),
             Container(
               decoration: BoxDecoration(
@@ -172,6 +219,7 @@ class _StateDetail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
+      key: const Key('voice-preview-detail'),
       width: double.infinity,
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -194,7 +242,7 @@ class _StateDetail extends StatelessWidget {
               ),
               const SizedBox(width: NovaSpacing.xs),
               Text(
-                'Estado actual',
+                'Vista previa',
                 style: NovaTypography.caption.copyWith(color: NovaColors.muted),
               ),
               const Spacer(),

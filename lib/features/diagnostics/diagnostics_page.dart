@@ -334,28 +334,50 @@ class _StateMatrix extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Row(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    'Estados Canónicos de Nova',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: NovaTypography.headlineMedium,
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        'Estados Canónicos de Nova',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: NovaTypography.headlineMedium,
+                      ),
+                      Text(
+                        '(7 modos)',
+                        style: NovaTypography.caption.copyWith(
+                          color: NovaColors.muted,
+                        ),
+                      ),
+                    ],
                   ),
-                  Text(
-                    '(7 modos)',
+                ),
+                const SizedBox(width: NovaSpacing.xs),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: NovaColors.mist,
+                    borderRadius: NovaShape.pill,
+                  ),
+                  child: Text(
+                    '7 canónicos',
                     style: NovaTypography.caption.copyWith(
-                      color: NovaColors.muted,
+                      color: NovaColors.primary,
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-            const SizedBox(width: NovaSpacing.xs),
+            const SizedBox(height: NovaSpacing.xs),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
@@ -363,7 +385,7 @@ class _StateMatrix extends StatelessWidget {
                 borderRadius: NovaShape.pill,
               ),
               child: Text(
-                'Matriz visual activa',
+                'Vista previa — no cambia el estado del dispositivo',
                 style: NovaTypography.caption.copyWith(
                   color: NovaColors.primary,
                 ),

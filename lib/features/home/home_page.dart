@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/models/nova_voice_state.dart';
 import '../../data/models/reminder.dart';
+import '../../data/repository/nova_repository.dart';
 import '../../data/repository/nova_repository_scope.dart';
 import 'widgets/conversation_history_sheet.dart';
 import 'widgets/device_status_card.dart';
@@ -30,7 +31,9 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  NovaVoiceState _selectedState = NovaVoiceState.escucha;
+  /// Local-only selection for the demo gallery. It never drives the live face
+  /// and never writes to the backend or the device.
+  NovaVoiceState _previewState = NovaVoiceState.escucha;
 
   @override
   Widget build(BuildContext context) {
@@ -54,9 +57,10 @@ class _HomePageState extends State<HomePage> {
         const DeviceStatusCard(),
         const SizedBox(height: 24),
         VoiceCard(
-          state: _selectedState,
-          onStateChanged: (NovaVoiceState state) {
-            setState(() => _selectedState = state);
+          deviceState: _liveDeviceState(repository),
+          previewState: _previewState,
+          onPreviewChanged: (NovaVoiceState state) {
+            setState(() => _previewState = state);
           },
           onOpenHistory: _openConversationHistory,
         ),
@@ -66,6 +70,20 @@ class _HomePageState extends State<HomePage> {
         RemindersSummaryCard(onTap: _openReminders),
       ],
     );
+  }
+
+  /// Mirrors the authoritative state received from `device.state` WSS events
+  /// (or the `last_state` field of the paired device loaded over REST). The app
+  /// only displays it; the core is the sole publisher of state changes.
+  NovaVoiceState? _liveDeviceState(NovaRepository repository) {
+    final pairedId = repository.deviceId;
+    for (final device in repository.devices) {
+      if (pairedId == null || device.id == pairedId) {
+        final state = device.voiceState;
+        if (state != null) return state;
+      }
+    }
+    return null;
   }
 
   void _openConversationHistory() {
