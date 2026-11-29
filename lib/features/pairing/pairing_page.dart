@@ -80,8 +80,6 @@ class _PairingPageState extends State<PairingPage> {
   late final TextEditingController _codeController;
   late final TextEditingController _nameController;
   late final TextEditingController _versionController;
-  late final TextEditingController _emailController;
-  late final TextEditingController _passwordController;
   bool _manualMode = false;
   String? _localError;
 
@@ -93,8 +91,6 @@ class _PairingPageState extends State<PairingPage> {
     _codeController = TextEditingController();
     _nameController = TextEditingController(text: 'Nova Sala');
     _versionController = TextEditingController(text: NovaAppInfo.appVersion);
-    _emailController = TextEditingController();
-    _passwordController = TextEditingController();
   }
 
   @override
@@ -102,8 +98,6 @@ class _PairingPageState extends State<PairingPage> {
     _codeController.dispose();
     _nameController.dispose();
     _versionController.dispose();
-    _emailController.dispose();
-    _passwordController.dispose();
     super.dispose();
   }
 
@@ -146,10 +140,6 @@ class _PairingPageState extends State<PairingPage> {
     );
   }
 
-  Future<void> _signIn() async {
-    await _repository.signIn(_emailController.text, _passwordController.text);
-  }
-
   @override
   Widget build(BuildContext context) {
     final repository = _repository;
@@ -189,48 +179,7 @@ class _PairingPageState extends State<PairingPage> {
               onRetry: () => repository.replayOutbox(),
             ),
           ),
-        if (!repository.isUserAuthenticated) ...<Widget>[
-          NovaCard(
-            padding: const EdgeInsets.all(NovaSpacing.md),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Text('Iniciar sesión', style: NovaTypography.headlineMedium),
-                const SizedBox(height: NovaSpacing.xs),
-                const Text(
-                  'Necesitas una cuenta para autorizar el dispositivo.',
-                  style: NovaTypography.bodyMedium,
-                ),
-                const SizedBox(height: NovaSpacing.sm),
-                _field(
-                  key: const Key('pairing-email-field'),
-                  controller: _emailController,
-                  label: 'Correo electrónico',
-                  icon: Icons.alternate_email,
-                ),
-                const SizedBox(height: NovaSpacing.xs),
-                _field(
-                  key: const Key('pairing-password-field'),
-                  controller: _passwordController,
-                  label: 'Contraseña',
-                  icon: Icons.lock_outline,
-                  obscure: true,
-                ),
-                const SizedBox(height: NovaSpacing.sm),
-                NovaButton(
-                  label: status == PairingStatus.signingIn
-                      ? 'Iniciando sesión…'
-                      : 'Iniciar sesión',
-                  icon: Icons.login,
-                  onPressed: !canUseNetwork || status == PairingStatus.signingIn
-                      ? null
-                      : () => _signIn(),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: NovaSpacing.lg),
-        ],
+        const SizedBox(height: NovaSpacing.lg),
         if (_manualMode) ...<Widget>[
           _field(
             key: const Key('pairing-code-field'),

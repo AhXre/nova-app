@@ -1,6 +1,8 @@
 /// Stable categories so pages can render distinct 401 / 409 / offline states.
 enum NovaApiErrorKind {
   invalidCode,
+  authentication,
+  rateLimited,
   conflict,
   pairingRequired,
   offline,
@@ -21,6 +23,7 @@ class NovaApiException implements Exception {
   final int? statusCode;
 
   bool get isPermanent => kind == NovaApiErrorKind.invalidCode ||
+      kind == NovaApiErrorKind.authentication ||
       kind == NovaApiErrorKind.conflict ||
       kind == NovaApiErrorKind.pairingRequired ||
       kind == NovaApiErrorKind.validation;
@@ -60,6 +63,12 @@ NovaApiException novaExceptionFromStatus(int statusCode, String message) {
       return NovaApiException(
         NovaApiErrorKind.validation,
         message,
+        statusCode: statusCode,
+      );
+    case 429:
+      return NovaApiException(
+        NovaApiErrorKind.rateLimited,
+        'Demasiados intentos. Espera un momento y vuelve a intentarlo.',
         statusCode: statusCode,
       );
     default:

@@ -26,6 +26,7 @@ class SettingsPage extends StatefulWidget {
     super.key,
     this.timeZoneValidator = isValidTimeZone,
     this.onOpenDiagnostics,
+    this.onOpenAccount,
   });
 
   /// Injectable IANA validator (defaults to the timezone package).
@@ -33,6 +34,9 @@ class SettingsPage extends StatefulWidget {
 
   /// Opens the Diagnostics sub-page (hosted under Settings).
   final VoidCallback? onOpenDiagnostics;
+
+  /// Opens the account modal (sign in / register / sign out).
+  final VoidCallback? onOpenAccount;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -122,6 +126,23 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         const SizedBox(height: NovaSpacing.lg),
         NovaSectionHeader(
+          title: 'CUENTA',
+          hint: repository.isUserAuthenticated
+              ? 'Sesión iniciada'
+              : 'Inicia sesión o crea una cuenta',
+        ),
+        const SizedBox(height: NovaSpacing.sm),
+        NovaButton(
+          key: const Key('settings-account-entry'),
+          label: repository.isUserAuthenticated
+              ? 'Administrar sesión'
+              : 'Iniciar sesión / Crear cuenta',
+          icon: Icons.account_circle,
+          variant: NovaButtonVariant.subtle,
+          onPressed: widget.onOpenAccount ?? () {},
+        ),
+        const SizedBox(height: NovaSpacing.lg),
+        NovaSectionHeader(
           title: 'ASISTENTE',
           trailing: NovaStatusPill(
             label: repository.origin == NovaOrigin.mobile
@@ -165,7 +186,8 @@ class _SettingsPageState extends State<SettingsPage> {
         const SizedBox(height: NovaSpacing.lg),
         NovaSectionHeader(
           title: 'HORARIO SILENCIOSO',
-          hint: 'Durante este intervalo Nova muestra NOTIFICACIÓN pero no habla.',
+          hint:
+              'Durante este intervalo Nova muestra NOTIFICACIÓN pero no habla.',
         ),
         const SizedBox(height: NovaSpacing.sm),
         NovaCard(
@@ -210,7 +232,9 @@ class _SettingsPageState extends State<SettingsPage> {
                 const SizedBox(height: NovaSpacing.xs),
                 Text(
                   'Se permiten rangos que cruzan la medianoche, por ejemplo 22:00–07:00.',
-                  style: NovaTypography.caption.copyWith(color: NovaColors.muted),
+                  style: NovaTypography.caption.copyWith(
+                    color: NovaColors.muted,
+                  ),
                 ),
               ],
             ],

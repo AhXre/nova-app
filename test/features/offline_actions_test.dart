@@ -51,16 +51,14 @@ void main() {
 
     await tapVisible(tester, find.text('Dispositivos'));
     expect(find.byKey(const Key('offline-banner')), findsOneWidget);
-    await tapVisible(
-      tester,
-      find.byKey(const Key('devices-pair-button')).first,
-    );
+    await tapVisible(tester, find.byKey(const Key('devices-login-button')));
 
-    // QR capture and manual entry remain local; sending and login need network.
-    expect(_buttonEnabled(tester, 'Escanear QR'), isTrue);
-    expect(_buttonEnabled(tester, 'Introducir código manual'), isTrue);
+    // Devices only redirects to the account modal; login needs network.
+    expect(find.byKey(const Key('account-sheet')), findsOneWidget);
     expect(_buttonEnabled(tester, 'Iniciar sesión'), isFalse);
-    expect(_buttonEnabled(tester, 'Emparejar y autorizar'), isFalse);
+    expect(_buttonEnabled(tester, '¿No tienes cuenta? Crear una'), isFalse);
+    expect(await repository.tokens.readUserAccess(), isNull);
+    expect(await repository.tokens.readUserRefresh(), isNull);
     expect(find.textContaining('Requiere conexión'), findsWidgets);
   });
 
@@ -135,7 +133,7 @@ void main() {
           repository: repository,
           child: Scaffold(
             body: SingleChildScrollView(
-              child: DevicesPage(onOpenPairing: () {}),
+              child: DevicesPage(onOpenAccount: () {}),
             ),
           ),
         ),

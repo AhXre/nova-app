@@ -14,10 +14,10 @@ import '../../data/repository/nova_repository.dart';
 import '../../data/repository/nova_repository_scope.dart';
 
 class DevicesPage extends StatelessWidget {
-  const DevicesPage({required this.onOpenPairing, super.key});
+  const DevicesPage({required this.onOpenAccount, super.key});
 
-  /// Opens the pairing sub-page (also available when devices already exist).
-  final VoidCallback onOpenPairing;
+  /// Opens the shared account modal; Devices itself never pairs hardware.
+  final VoidCallback onOpenAccount;
 
   @override
   Widget build(BuildContext context) {
@@ -36,63 +36,95 @@ class DevicesPage extends StatelessWidget {
           style: NovaTypography.bodyMedium.copyWith(color: NovaColors.muted),
         ),
         const SizedBox(height: NovaSpacing.lg),
-        NovaButton(
-          key: const Key('devices-pair-button'),
-          label: 'Vincular dispositivo',
-          icon: Icons.qr_code_scanner,
-          height: 48,
-          onPressed: onOpenPairing,
-        ),
-        const SizedBox(height: NovaSpacing.lg),
-        NovaSectionHeader(
-          title: 'VINCULADOS A MI CUENTA',
-          hint: repository.isOnline
-              ? '${devices.length} dispositivo(s)'
-              : 'Sin conexión: ${repository.pendingCount} cambio(s) pendiente(s)',
-          trailing: NovaStatusPill(
-            label: repository.isOnline ? 'En línea' : 'Sin conexión',
-            color: repository.isOnline ? NovaColors.primary : NovaColors.muted,
-            icon: repository.isOnline ? Icons.cloud_done : Icons.cloud_off,
-          ),
-        ),
-        const SizedBox(height: NovaSpacing.sm),
-        if (devices.isEmpty)
+        if (!repository.isUserAuthenticated)
           NovaCard(
+            key: const Key('devices-login-card'),
+            padding: const EdgeInsets.all(NovaSpacing.md),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                const Icon(Icons.developer_board, size: 40, color: NovaColors.muted),
+                const Icon(
+                  Icons.account_circle,
+                  size: 40,
+                  color: NovaColors.primary,
+                ),
                 const SizedBox(height: NovaSpacing.xs),
                 Text(
-                  'Aún no hay dispositivos vinculados.',
+                  'Inicia sesión para ver tus dispositivos',
                   style: NovaTypography.titleMedium,
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Escanea el QR que muestra tu Raspberry Pi.',
-                  style: NovaTypography.caption.copyWith(color: NovaColors.muted),
+                  'La vinculación se hace desde INICIO con el código QR de tu '
+                  'Raspberry Pi.',
+                  style: NovaTypography.caption.copyWith(
+                    color: NovaColors.muted,
+                  ),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: NovaSpacing.sm),
                 NovaButton(
-                  key: const Key('devices-empty-pair-button'),
-                  label: 'Vincular dispositivo',
-                  icon: Icons.qr_code_scanner,
-                  height: 44,
-                  onPressed: onOpenPairing,
+                  key: const Key('devices-login-button'),
+                  label: 'Ir a iniciar sesión',
+                  icon: Icons.login,
+                  height: 48,
+                  onPressed: onOpenAccount,
                 ),
               ],
             ),
           )
-        else
-          for (final device in devices)
-            Padding(
-              padding: const EdgeInsets.only(bottom: NovaSpacing.md),
-              child: _DeviceCard(
-                device: device,
-                onRename: () => _showRenameDialog(context, repository, device),
-                onUnpair: () => _confirmUnpair(context, repository, device),
-              ),
+        else ...<Widget>[
+          NovaSectionHeader(
+            title: 'VINCULADOS A MI CUENTA',
+            hint: repository.isOnline
+                ? '${devices.length} dispositivo(s)'
+                : 'Sin conexión: ${repository.pendingCount} cambio(s) pendiente(s)',
+            trailing: NovaStatusPill(
+              label: repository.isOnline ? 'En línea' : 'Sin conexión',
+              color: repository.isOnline
+                  ? NovaColors.primary
+                  : NovaColors.muted,
+              icon: repository.isOnline ? Icons.cloud_done : Icons.cloud_off,
             ),
+          ),
+          const SizedBox(height: NovaSpacing.sm),
+          if (devices.isEmpty)
+            NovaCard(
+              child: Column(
+                children: <Widget>[
+                  const Icon(
+                    Icons.developer_board,
+                    size: 40,
+                    color: NovaColors.muted,
+                  ),
+                  const SizedBox(height: NovaSpacing.xs),
+                  Text(
+                    'Aún no hay dispositivos vinculados.',
+                    style: NovaTypography.titleMedium,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Vincula tu Raspberry Pi desde la pantalla de INICIO.',
+                    style: NovaTypography.caption.copyWith(
+                      color: NovaColors.muted,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+            )
+          else
+            for (final device in devices)
+              Padding(
+                padding: const EdgeInsets.only(bottom: NovaSpacing.md),
+                child: _DeviceCard(
+                  device: device,
+                  onRename: () =>
+                      _showRenameDialog(context, repository, device),
+                  onUnpair: () => _confirmUnpair(context, repository, device),
+                ),
+              ),
+        ],
       ],
     );
   }
@@ -116,7 +148,8 @@ class DevicesPage extends StatelessWidget {
               labelText: 'Nombre',
               border: OutlineInputBorder(),
             ),
-            onSubmitted: (String value) => Navigator.of(dialogContext).pop(value),
+            onSubmitted: (String value) =>
+                Navigator.of(dialogContext).pop(value),
           ),
           actions: <Widget>[
             TextButton(

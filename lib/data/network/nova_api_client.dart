@@ -29,9 +29,12 @@ class NovaApiClient {
     NovaTokenStore? tokenStore,
     this.onDeviceRevoked,
     this.onUserSessionExpired,
-  })  : _http = httpClient ?? http.Client(),
-        _baseUrl = (baseUrl ?? NovaApiConfig.baseUrl).replaceFirst(RegExp(r'/+$'), ''),
-        _tokens = tokenStore ?? SecureTokenStore();
+  }) : _http = httpClient ?? http.Client(),
+       _baseUrl = (baseUrl ?? NovaApiConfig.baseUrl).replaceFirst(
+         RegExp(r'/+$'),
+         '',
+       ),
+       _tokens = tokenStore ?? SecureTokenStore();
 
   final http.Client _http;
   final String _baseUrl;
@@ -45,9 +48,9 @@ class NovaApiClient {
   Future<NovaDeviceTokens>? _deviceRefresh;
 
   static Map<String, String> get _jsonHeaders => <String, String>{
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-      };
+    'Content-Type': 'application/json',
+    'Accept': 'application/json',
+  };
 
   Uri _uri(String path) => Uri.parse('$_baseUrl$path');
 
@@ -83,22 +86,26 @@ class NovaApiClient {
       return switch (method) {
         'GET' => await _http.get(_uri(path), headers: headers),
         'POST' => await _http.post(
-            _uri(path),
-            headers: headers,
-            body: body == null ? null : jsonEncode(body),
-          ),
+          _uri(path),
+          headers: headers,
+          body: body == null ? null : jsonEncode(body),
+        ),
         'PUT' => await _http.put(
-            _uri(path),
-            headers: headers,
-            body: body == null ? null : jsonEncode(body),
-          ),
+          _uri(path),
+          headers: headers,
+          body: body == null ? null : jsonEncode(body),
+        ),
         'PATCH' => await _http.patch(
-            _uri(path),
-            headers: headers,
-            body: body == null ? null : jsonEncode(body),
-          ),
+          _uri(path),
+          headers: headers,
+          body: body == null ? null : jsonEncode(body),
+        ),
         'DELETE' => await _http.delete(_uri(path), headers: headers),
-        _ => throw ArgumentError.value(method, 'method', 'Unsupported HTTP method'),
+        _ => throw ArgumentError.value(
+          method,
+          'method',
+          'Unsupported HTTP method',
+        ),
       };
     } on http.ClientException {
       throw const NovaApiException(
@@ -139,13 +146,29 @@ class NovaApiClient {
         : await _doRefreshDevice();
     if (!refreshed) return response;
 
-    return _sendOnce(
+    final retried = await _sendOnce(
       method,
       path,
       bearer: bearer,
       body: body,
       extraHeaders: extraHeaders,
     );
+    if (retried.statusCode == 401 && bearer == _Bearer.user) {
+      final retryDetail =
+          _decode(retried)['detail']?.toString().toLowerCase() ?? '';
+      // A second 401 after a successful refresh means the session is gone.
+      // An invalid QR keeps its dedicated "pairing code" 401 mapping.
+      if (!retryDetail.contains('pairing code')) {
+        await _tokens.clearUser();
+        onUserSessionExpired?.call();
+        throw const NovaApiException(
+          NovaApiErrorKind.authentication,
+          'Tu sesión expiró. Inicia sesión de nuevo.',
+          statusCode: 401,
+        );
+      }
+    }
+    return retried;
   }
 
   Future<bool> _refreshUserOnce() {
@@ -176,7 +199,13 @@ class NovaApiClient {
     }
     await _tokens.clearUser();
     onUserSessionExpired?.call();
-    return false;
+    // Do not let endpoint-specific 401 mapping (for example "invalid pairing
+    // code") overwrite an explicit session-expired error.
+    throw NovaApiException(
+      NovaApiErrorKind.authentication,
+      'Tu sesión expiró. Inicia sesión de nuevo.',
+      statusCode: response.statusCode,
+    );
   }
 
   Future<NovaDeviceTokens> _refreshDeviceOnce() {
@@ -229,9 +258,8 @@ class NovaApiClient {
         'El servidor no devolvió un token de dispositivo válido.',
       );
     }
-    final deviceId = data['device_id']?.toString() ??
-        await _tokens.readDeviceId() ??
-        '';
+    final deviceId =
+        data['device_id']?.toString() ?? await _tokens.readDeviceId() ?? '';
     final refreshed = NovaDeviceTokens(accessToken: access, deviceId: deviceId);
     await _tokens.saveDeviceTokens(
       access: refreshed.accessToken,
@@ -254,11 +282,47 @@ class NovaApiClient {
     }
   }
 
-  void _ensureSuccess(http.Response response, {String fallback = 'No se pudo completar la solicitud.'}) {
+  void _ensureSuccess(
+    http.Response response, {
+    String fallback = 'No se pudo completar la solicitud.',
+  }) {
     if (response.statusCode >= 200 && response.statusCode < 300) return;
     final data = _decode(response);
     final detail = data['detail']?.toString();
     throw novaExceptionFromStatus(response.statusCode, detail ?? fallback);
+  }
+
+  /// Creates an account. Registration does not issue tokens; the caller signs
+  /// in afterwards with the same credentials (Story 14.1).
+  Future<String> register(String email, String password) async {
+    final response = await _request(
+      'POST',
+      '/auth/register',
+      body: <String, dynamic>{'email': email.trim(), 'password': password},
+    );
+    if (response.statusCode == 409) {
+      throw const NovaApiException(
+        NovaApiErrorKind.conflict,
+        'Ya existe una cuenta con ese correo.',
+        statusCode: 409,
+      );
+    }
+    if (response.statusCode == 422) {
+      throw const NovaApiException(
+        NovaApiErrorKind.validation,
+        'Revisa el correo y usa una contraseña de al menos 8 caracteres.',
+        statusCode: 422,
+      );
+    }
+    _ensureSuccess(response, fallback: 'No se pudo crear la cuenta.');
+    final userId = _decode(response)['user_id']?.toString() ?? '';
+    if (userId.isEmpty) {
+      throw const NovaApiException(
+        NovaApiErrorKind.server,
+        'El servidor no devolvió el identificador de la cuenta.',
+      );
+    }
+    return userId;
   }
 
   Future<NovaUserTokens> login(String email, String password) async {
@@ -267,12 +331,50 @@ class NovaApiClient {
       '/auth/login',
       body: <String, dynamic>{'email': email.trim(), 'password': password},
     );
+    // A 401 here means bad credentials, not an invalid/expired pairing code.
+    if (response.statusCode == 401) {
+      throw const NovaApiException(
+        NovaApiErrorKind.authentication,
+        'Correo o contraseña incorrectos.',
+        statusCode: 401,
+      );
+    }
+    if (response.statusCode == 429) {
+      throw const NovaApiException(
+        NovaApiErrorKind.rateLimited,
+        'Demasiados intentos. Espera un momento y vuelve a intentarlo.',
+        statusCode: 429,
+      );
+    }
     _ensureSuccess(response, fallback: 'Correo o contraseña incorrectos.');
     final data = _decode(response);
     final access = data['access_token']?.toString() ?? '';
     final refresh = data['refresh_token']?.toString() ?? '';
+    if (access.isEmpty || refresh.isEmpty) {
+      throw const NovaApiException(
+        NovaApiErrorKind.server,
+        'El servidor no devolvió credenciales de usuario válidas.',
+      );
+    }
     await _tokens.saveUserTokens(access: access, refresh: refresh);
     return NovaUserTokens(access: access, refresh: refresh);
+  }
+
+  /// Revokes the current user refresh token. A failed request is surfaced to
+  /// the repository, which clears local credentials regardless (Story 14.3).
+  Future<void> logout() async {
+    final refresh = await _tokens.readUserRefresh();
+    if (refresh == null || refresh.isEmpty) return;
+    final response = await _sendOnce(
+      'POST',
+      '/auth/logout',
+      body: <String, dynamic>{'refresh_token': refresh},
+    );
+    if (response.statusCode >= 200 && response.statusCode < 300) return;
+    throw novaExceptionFromStatus(
+      response.statusCode,
+      _decode(response)['detail']?.toString() ?? 'No se pudo cerrar la sesión.',
+    );
   }
 
   Future<NovaPairResult> pair(NovaPairRequest request) async {
@@ -313,7 +415,10 @@ class NovaApiClient {
 
   Future<List<PairedDevice>> listDevices() async {
     final response = await _request('GET', '/devices', bearer: _Bearer.user);
-    _ensureSuccess(response, fallback: 'No se pudo cargar la lista de dispositivos.');
+    _ensureSuccess(
+      response,
+      fallback: 'No se pudo cargar la lista de dispositivos.',
+    );
     try {
       final decoded = jsonDecode(response.body);
       if (decoded is! List) return <PairedDevice>[];
@@ -342,7 +447,10 @@ class NovaApiClient {
       '/devices/${Uri.encodeComponent(deviceId)}',
       bearer: _Bearer.user,
     );
-    _ensureSuccess(response, fallback: 'No se pudo desvincular el dispositivo.');
+    _ensureSuccess(
+      response,
+      fallback: 'No se pudo desvincular el dispositivo.',
+    );
   }
 
   Future<NovaAssistantSettings> getSettings() async {
@@ -403,10 +511,7 @@ class NovaApiClient {
       'PATCH',
       '/devices/me/state',
       bearer: _Bearer.device,
-      body: <String, dynamic>{
-        'state': state,
-        'app_version': ?appVersion,
-      },
+      body: <String, dynamic>{'state': state, 'app_version': ?appVersion},
     );
     _ensureSuccess(response, fallback: 'No se pudo actualizar el estado.');
   }

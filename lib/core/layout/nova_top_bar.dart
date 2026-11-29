@@ -7,9 +7,16 @@ import '../theme/nova_typography.dart';
 import '../widgets/nova_online_pill.dart';
 
 class NovaTopBar extends StatelessWidget {
-  const NovaTopBar({required this.actions, super.key});
+  const NovaTopBar({
+    required this.actions,
+    required this.onOpenAccount,
+    super.key,
+  });
 
   final List<Widget> actions;
+
+  /// Opens the account modal (sign in / register / sign out).
+  final VoidCallback onOpenAccount;
 
   @override
   Widget build(BuildContext context) {
@@ -63,21 +70,29 @@ class NovaTopBar extends StatelessWidget {
               Semantics(
                 button: true,
                 label: 'Perfil',
-                child: Container(
-                  width: NovaSpacing.touchTarget,
-                  height: NovaSpacing.touchTarget,
-                  alignment: Alignment.center,
-                  child: Container(
-                    width: 32,
-                    height: 32,
-                    decoration: const BoxDecoration(
-                      color: NovaColors.primary,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.person,
-                      size: 18,
-                      color: Colors.white,
+                child: Material(
+                  color: Colors.transparent,
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    key: const Key('profile-button'),
+                    onTap: onOpenAccount,
+                    child: Container(
+                      width: NovaSpacing.touchTarget,
+                      height: NovaSpacing.touchTarget,
+                      alignment: Alignment.center,
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: const BoxDecoration(
+                          color: NovaColors.primary,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.person,
+                          size: 18,
+                          color: Colors.white,
+                        ),
+                      ),
                     ),
                   ),
                 ),

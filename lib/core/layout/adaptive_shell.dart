@@ -14,6 +14,7 @@ class AdaptiveShell extends StatelessWidget {
     required this.selectedIndex,
     required this.onDestinationChanged,
     required this.child,
+    required this.onOpenAccount,
     this.actions = const <Widget>[],
     super.key,
   });
@@ -23,6 +24,7 @@ class AdaptiveShell extends StatelessWidget {
   final ValueChanged<int> onDestinationChanged;
   final Widget child;
   final List<Widget> actions;
+  final VoidCallback onOpenAccount;
 
   @override
   Widget build(BuildContext context) {
@@ -61,7 +63,10 @@ class AdaptiveShell extends StatelessWidget {
                   left: railWidth,
                   right: 0,
                   top: 0,
-                  child: NovaTopBar(actions: actions),
+                  child: NovaTopBar(
+                    actions: actions,
+                    onOpenAccount: onOpenAccount,
+                  ),
                 ),
                 if (isMobile)
                   Positioned(
@@ -98,7 +103,10 @@ class AdaptiveShell extends StatelessWidget {
 
   Widget _scrollView(bool isMobile) {
     final view = SingleChildScrollView(
-      padding: const EdgeInsets.only(top: NovaSpacing.lg, bottom: NovaSpacing.xl),
+      padding: const EdgeInsets.only(
+        top: NovaSpacing.lg,
+        bottom: NovaSpacing.xl,
+      ),
       child: child,
     );
 

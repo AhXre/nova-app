@@ -48,7 +48,7 @@ class _HomePageState extends State<HomePage> {
           ),
           const SizedBox(height: 24),
         ],
-        DeviceStatusCard(onOpenPairing: widget.onOpenPairing),
+        const DeviceStatusCard(),
         const SizedBox(height: 24),
         VoiceCard(
           state: _selectedState,

@@ -42,30 +42,38 @@ void main() {
     expect(find.text('Vincular'), findsNothing);
     expect(find.text('Editor'), findsNothing);
     expect(find.text('Diagnóstico'), findsNothing);
+    expect(find.text('Vincular dispositivo'), findsOneWidget);
 
-    // Home -> pairing -> Home.
-    await tapVisible(
-      tester,
-      find.byKey(const Key('sync-prompt-pair')),
-    );
-    expect(find.text('Vincular dispositivo'), findsWidgets);
-    expect(find.bySemanticsLabel('Volver a inicio'), findsOneWidget);
-    await tapVisible(tester, find.bySemanticsLabel('Volver a inicio'));
+    // Profile avatar opens the shared account modal.
+    await tapVisible(tester, find.byKey(const Key('profile-button')));
+    expect(find.byKey(const Key('account-sheet')), findsOneWidget);
+    await tapVisible(tester, find.bySemanticsLabel('Cerrar cuenta'));
+    expect(find.byKey(const Key('account-sheet')), findsNothing);
+
+    // Unauthenticated Home pairing redirects to the shared account modal.
+    await tapVisible(tester, find.byKey(const Key('sync-prompt-pair')));
+    expect(find.byKey(const Key('account-sheet')), findsOneWidget);
+    expect(find.bySemanticsLabel('Volver a inicio'), findsNothing);
+    await tapVisible(tester, find.bySemanticsLabel('Cerrar cuenta'));
     expect(find.byKey(const Key('sync-prompt-card')), findsOneWidget);
 
-    // Devices -> pairing -> Devices.
+    // Devices -> account modal -> Devices (no pairing there).
     await tapVisible(tester, find.text('Dispositivos'));
-    await tapVisible(
-      tester,
-      find.byKey(const Key('devices-pair-button')).first,
-    );
-    expect(find.bySemanticsLabel('Volver a dispositivos'), findsOneWidget);
-    await tapVisible(tester, find.bySemanticsLabel('Volver a dispositivos'));
-    expect(find.byKey(const Key('devices-pair-button')), findsWidgets);
+    expect(find.byKey(const Key('devices-login-card')), findsOneWidget);
+    await tapVisible(tester, find.byKey(const Key('devices-login-button')));
+    expect(find.byKey(const Key('account-sheet')), findsOneWidget);
+    await tapVisible(tester, find.bySemanticsLabel('Cerrar cuenta'));
+    expect(find.byKey(const Key('devices-login-card')), findsOneWidget);
     expect(find.byKey(const Key('offline-banner')), findsNothing);
 
-    // Settings -> diagnostics -> Settings.
+    // Settings -> account modal -> Settings.
     await tapVisible(tester, find.text('Ajustes'));
+    await tapVisible(tester, find.byKey(const Key('settings-account-entry')));
+    expect(find.byKey(const Key('account-sheet')), findsOneWidget);
+    await tapVisible(tester, find.bySemanticsLabel('Cerrar cuenta'));
+    expect(find.text('Ajustes de Nova'), findsOneWidget);
+
+    // Settings -> diagnostics -> Settings.
     await tapVisible(
       tester,
       find.byKey(const Key('settings-diagnostics-entry')),
@@ -85,6 +93,36 @@ void main() {
     expect(find.text('Llamar al dentista'), findsOneWidget);
     await tapVisible(tester, find.bySemanticsLabel('Volver a lista'));
     expect(find.byKey(const Key('reminders-list')), findsOneWidget);
+  });
+
+  testWidgets('authenticated Home opens pairing from the single prompt', (
+    WidgetTester tester,
+  ) async {
+    final repository = await buildRepository(
+      client: MockClient((request) async {
+        if (request.url.path.endsWith('/settings')) {
+          return jsonResponse(<String, dynamic>{
+            'assistant_name': 'Nova',
+            'voice': 'es-ES-piper',
+            'timezone': 'America/Mexico_City',
+            'origin': 'mobile',
+            'version': 1,
+          });
+        }
+        return jsonResponse(<dynamic>[]);
+      }),
+    );
+    addTearDown(repository.dispose);
+    await repository.restore();
+
+    await tester.pumpWidget(NovaApp(repository: repository));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Vincular dispositivo'), findsOneWidget);
+    await tapVisible(tester, find.byKey(const Key('sync-prompt-pair')));
+    expect(find.bySemanticsLabel('Volver a inicio'), findsOneWidget);
+    await tapVisible(tester, find.bySemanticsLabel('Volver a inicio'));
+    expect(find.byKey(const Key('sync-prompt-card')), findsOneWidget);
   });
 
   testWidgets('pending changes on Home open Diagnostics', (
@@ -107,18 +145,16 @@ void main() {
       tokens: await _pairedTokens(),
     );
     addTearDown(repository.dispose);
-    repository.outbox.enqueue(NovaOutboxOperation.saveSettings, <String, dynamic>{
-      'assistant_name': 'Nova',
-    });
+    repository.outbox.enqueue(
+      NovaOutboxOperation.saveSettings,
+      <String, dynamic>{'assistant_name': 'Nova'},
+    );
 
     await tester.pumpWidget(NovaApp(repository: repository));
     await tester.pumpAndSettle();
 
     expect(find.text('Cambios pendientes de sincronizar'), findsOneWidget);
-    await tapVisible(
-      tester,
-      find.byKey(const Key('sync-prompt-diagnostics')),
-    );
+    await tapVisible(tester, find.byKey(const Key('sync-prompt-diagnostics')));
     expect(find.text('Diagnóstico y Sincronización'), findsOneWidget);
     expect(find.bySemanticsLabel('Volver a inicio'), findsOneWidget);
   });
@@ -142,12 +178,9 @@ void main() {
     expect(find.text('Diagnóstico'), findsNothing);
 
     await tapVisible(tester, find.text('Dispositivos'));
-    await tapVisible(
-      tester,
-      find.byKey(const Key('devices-empty-pair-button')),
-    );
-    expect(find.text('Vincular dispositivo'), findsWidgets);
-    await tapVisible(tester, find.bySemanticsLabel('Volver a dispositivos'));
-    expect(find.byKey(const Key('devices-pair-button')), findsWidgets);
+    await tapVisible(tester, find.byKey(const Key('devices-login-button')));
+    expect(find.byKey(const Key('account-sheet')), findsOneWidget);
+    await tapVisible(tester, find.bySemanticsLabel('Cerrar cuenta'));
+    expect(find.byKey(const Key('devices-login-card')), findsOneWidget);
   });
 }

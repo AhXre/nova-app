@@ -9,6 +9,7 @@ import 'core/theme/nova_theme.dart';
 import 'core/widgets/nova_icon_button.dart';
 import 'core/widgets/nova_offline_banner.dart';
 import 'data/models/reminder.dart';
+import 'features/account/account_sheet.dart';
 import 'data/repository/nova_repository.dart';
 import 'data/repository/nova_repository_scope.dart';
 import 'features/diagnostics/diagnostics_page.dart';
@@ -89,49 +90,56 @@ class _NovaAppState extends State<NovaApp> {
     });
   }
 
-  Widget _buildPage() {
+  Widget _buildPage(VoidCallback onOpenAccount) {
+    void openPairing() {
+      if (!_repository.isUserAuthenticated) {
+        onOpenAccount();
+        return;
+      }
+      _openSubPage(_NovaSubPage.pairing);
+    }
+
     final subPage = _subPage;
     if (subPage != null) {
       final fromHome = _selectedIndex == 0;
       return switch (subPage) {
         _NovaSubPage.pairing => PairingPage(
-            onBack: _closeSubPage,
-            backLabel: fromHome ? 'Volver a inicio' : 'Volver a dispositivos',
-          ),
+          onBack: _closeSubPage,
+          backLabel: fromHome ? 'Volver a inicio' : 'Volver a dispositivos',
+        ),
         _NovaSubPage.editor => EditorPage(
-            reminder: _editingReminder,
-            onBack: _closeSubPage,
-          ),
+          reminder: _editingReminder,
+          onBack: _closeSubPage,
+        ),
         _NovaSubPage.diagnostics => DiagnosticsPage(
-            onBack: _closeSubPage,
-            backLabel: fromHome ? 'Volver a inicio' : 'Volver a ajustes',
-          ),
+          onBack: _closeSubPage,
+          backLabel: fromHome ? 'Volver a inicio' : 'Volver a ajustes',
+        ),
       };
     }
 
     return switch (_selectedIndex) {
       0 => HomePage(
-          onOpenPairing: () => _openSubPage(_NovaSubPage.pairing),
-          onOpenDiagnostics: () => _openSubPage(_NovaSubPage.diagnostics),
-          onOpenEditor: (Reminder? reminder) =>
-              _openSubPage(_NovaSubPage.editor, reminder: reminder),
-        ),
+        onOpenPairing: openPairing,
+        onOpenDiagnostics: () => _openSubPage(_NovaSubPage.diagnostics),
+        onOpenEditor: (Reminder? reminder) =>
+            _openSubPage(_NovaSubPage.editor, reminder: reminder),
+      ),
       1 => RemindersPage(
-          onEditReminder: (Reminder? reminder) =>
-              _openSubPage(_NovaSubPage.editor, reminder: reminder),
-        ),
-      2 => DevicesPage(
-          onOpenPairing: () => _openSubPage(_NovaSubPage.pairing),
-        ),
+        onEditReminder: (Reminder? reminder) =>
+            _openSubPage(_NovaSubPage.editor, reminder: reminder),
+      ),
+      2 => DevicesPage(onOpenAccount: onOpenAccount),
       3 => SettingsPage(
-          onOpenDiagnostics: () => _openSubPage(_NovaSubPage.diagnostics),
-        ),
+        onOpenDiagnostics: () => _openSubPage(_NovaSubPage.diagnostics),
+        onOpenAccount: onOpenAccount,
+      ),
       _ => HomePage(
-          onOpenPairing: () => _openSubPage(_NovaSubPage.pairing),
-          onOpenDiagnostics: () => _openSubPage(_NovaSubPage.diagnostics),
-          onOpenEditor: (Reminder? reminder) =>
-              _openSubPage(_NovaSubPage.editor, reminder: reminder),
-        ),
+        onOpenPairing: openPairing,
+        onOpenDiagnostics: () => _openSubPage(_NovaSubPage.diagnostics),
+        onOpenEditor: (Reminder? reminder) =>
+            _openSubPage(_NovaSubPage.editor, reminder: reminder),
+      ),
     };
   }
 
@@ -143,22 +151,29 @@ class _NovaAppState extends State<NovaApp> {
       theme: NovaTheme.light,
       home: NovaRepositoryScope(
         repository: _repository,
-        child: AdaptiveShell(
-          destinations: _destinations,
-          selectedIndex: _selectedIndex,
-          onDestinationChanged: _changeDestination,
-          actions: <Widget>[
-            if (_subPage == null && _selectedIndex == 0)
-              const _NotificationAction(),
-          ],
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              const NovaOfflineBanner(),
-              _buildPage(),
-            ],
-          ),
+        child: Builder(
+          builder: (BuildContext appContext) {
+            void openAccount() => unawaited(showAccountSheet(appContext));
+
+            return AdaptiveShell(
+              destinations: _destinations,
+              selectedIndex: _selectedIndex,
+              onDestinationChanged: _changeDestination,
+              onOpenAccount: openAccount,
+              actions: <Widget>[
+                if (_subPage == null && _selectedIndex == 0)
+                  const _NotificationAction(),
+              ],
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  const NovaOfflineBanner(),
+                  _buildPage(openAccount),
+                ],
+              ),
+            );
+          },
         ),
       ),
     );

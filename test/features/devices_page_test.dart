@@ -25,11 +25,20 @@ void main() {
             },
           ]);
         }
+        if (request.url.path.endsWith('/settings')) {
+          return jsonResponse(<String, dynamic>{
+            'assistant_name': 'Nova',
+            'voice': 'es-ES-piper',
+            'timezone': 'America/Mexico_City',
+            'origin': 'mobile',
+            'version': 1,
+          });
+        }
         return jsonResponse(<dynamic>[]);
       }),
     );
     addTearDown(repository.dispose);
-    await repository.loadDevices();
+    await repository.restore();
 
     await tester.pumpWidget(
       MaterialApp(
@@ -37,7 +46,7 @@ void main() {
           repository: repository,
           child: Scaffold(
             body: SingleChildScrollView(
-              child: DevicesPage(onOpenPairing: () {}),
+              child: DevicesPage(onOpenAccount: () {}),
             ),
           ),
         ),
@@ -47,6 +56,7 @@ void main() {
 
     expect(find.text('Nova Sala'), findsOneWidget);
     expect(find.text('Espera'), findsOneWidget);
+    expect(find.text('Vincular dispositivo'), findsNothing);
 
     // Actual WS payload: DeviceUpdated = {device_id, user_id, name}.
     repository.events.emit(
@@ -77,19 +87,20 @@ void main() {
     expect(
       repository.deviceById('dev-1')?.lastSeenAt,
       isNotNull,
-      reason: 'last_seen_at must remain the server value, not a local timestamp',
+      reason:
+          'last_seen_at must remain the server value, not a local timestamp',
     );
   });
 
-  testWidgets('empty state offers a direct link to pairing', (
+  testWidgets('sin sesión Devices solo redirige al modal de cuenta', (
     WidgetTester tester,
   ) async {
-    var pairOpened = 0;
+    var accountOpened = 0;
     final repository = await buildRepository(
       client: MockClient((_) async => jsonResponse(<dynamic>[])),
+      signIn: false,
     );
     addTearDown(repository.dispose);
-    await repository.loadDevices();
 
     await tester.pumpWidget(
       MaterialApp(
@@ -97,9 +108,7 @@ void main() {
           repository: repository,
           child: Scaffold(
             body: SingleChildScrollView(
-              child: DevicesPage(
-                onOpenPairing: () => pairOpened++,
-              ),
+              child: DevicesPage(onOpenAccount: () => accountOpened++),
             ),
           ),
         ),
@@ -107,12 +116,15 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Aún no hay dispositivos vinculados.'), findsOneWidget);
-    expect(find.byKey(const Key('devices-empty-pair-button')), findsOneWidget);
-    await tapVisible(
-      tester,
-      find.byKey(const Key('devices-pair-button')),
+    expect(
+      find.text('Inicia sesión para ver tus dispositivos'),
+      findsOneWidget,
     );
-    expect(pairOpened, 1);
+    expect(find.byKey(const Key('devices-login-button')), findsOneWidget);
+    expect(find.text('Vincular dispositivo'), findsNothing);
+    expect(find.text('VINCULADOS A MI CUENTA'), findsNothing);
+
+    await tapVisible(tester, find.byKey(const Key('devices-login-button')));
+    expect(accountOpened, 1);
   });
 }

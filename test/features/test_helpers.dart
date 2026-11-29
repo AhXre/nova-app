@@ -18,12 +18,16 @@ Future<NovaRepository> buildRepository({
   FakeConnectivity? connectivity,
   NovaTokenStore? tokens,
   NovaOutbox? outbox,
+  NovaEventClient? events,
   NovaOrigin origin = NovaOrigin.mobile,
   bool signIn = true,
 }) async {
   final tokenStore = tokens ?? InMemoryTokenStore();
   if (signIn) {
-    await tokenStore.saveUserTokens(access: 'user-token', refresh: 'user-refresh');
+    await tokenStore.saveUserTokens(
+      access: 'user-token',
+      refresh: 'user-refresh',
+    );
   }
   final repository = NovaRepository(
     api: NovaApiClient(
@@ -31,10 +35,12 @@ Future<NovaRepository> buildRepository({
       baseUrl: testBaseUrl,
       tokenStore: tokenStore,
     ),
-    events: NovaEventClient(
-      url: 'ws://nova.test/ws/v1/events',
-      allowConnection: false,
-    ),
+    events:
+        events ??
+        NovaEventClient(
+          url: 'ws://nova.test/ws/v1/events',
+          allowConnection: false,
+        ),
     connectivity: connectivity ?? FakeConnectivity(),
     tokens: tokenStore,
     outbox: outbox ?? NovaOutbox(storage: InMemoryOutboxStorage()),
