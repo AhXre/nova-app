@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../config/nova_api_config.dart';
 import '../models/assistant_settings.dart';
 import '../models/paired_device.dart';
+import '../models/reminder.dart';
 import 'nova_api_exception.dart';
 import 'nova_token_store.dart';
 
@@ -549,6 +550,207 @@ class NovaApiClient {
       body: <String, dynamic>{'state': state, 'app_version': ?appVersion},
     );
     _ensureSuccess(response, fallback: 'No se pudo actualizar el estado.');
+  }
+
+  /// Existing backend endpoint; the body is `{"token": "..."}` and the device
+  /// JWT is the bearer. The app owns no native push provider, so callers pass
+  /// the token through an injectable port or skip the call entirely.
+  Future<void> registerPushToken(String token) async {
+    final response = await _request(
+      'PATCH',
+      '/devices/me/push-token',
+      bearer: _Bearer.device,
+      body: <String, dynamic>{'token': token},
+    );
+    _ensureSuccess(
+      response,
+      fallback: 'No se pudo registrar el token de notificaciones.',
+    );
+  }
+
+  Future<List<NovaReminder>> listReminders({int limit = 100, int offset = 0}) async {
+    final response = await _request(
+      'GET',
+      '/reminders?limit=$limit&offset=$offset',
+      bearer: _Bearer.user,
+    );
+    _ensureSuccess(
+      response,
+      fallback: 'No se pudieron cargar los recordatorios.',
+    );
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is! List) return <NovaReminder>[];
+      return decoded
+          .whereType<Map<String, dynamic>>()
+          .map(NovaReminder.fromJson)
+          .toList();
+    } on FormatException {
+      return <NovaReminder>[];
+    }
+  }
+
+  Future<NovaReminder> getReminder(String reminderId) async {
+    final response = await _request(
+      'GET',
+      '/reminders/${Uri.encodeComponent(reminderId)}',
+      bearer: _Bearer.user,
+    );
+    if (response.statusCode == 404) {
+      throw const NovaApiException(
+        NovaApiErrorKind.validation,
+        'El recordatorio ya no existe.',
+        statusCode: 404,
+      );
+    }
+    _ensureSuccess(
+      response,
+      fallback: 'No se pudo cargar el recordatorio.',
+    );
+    return NovaReminder.fromJson(_decode(response));
+  }
+
+  /// POST accepts both 201 (first write) and 200 (idempotent retry with the
+  /// same client [id]). A 409 means another owner used that id.
+  Future<NovaReminder> createReminder(
+    NovaReminder reminder, {
+    NovaReminderOrigin? origin,
+  }) async {
+    final response = await _request(
+      'POST',
+      '/reminders',
+      bearer: _Bearer.user,
+      body: reminder.toCreateJson(origin: origin),
+    );
+    if (response.statusCode == 409) {
+      throw const NovaApiException(
+        NovaApiErrorKind.conflict,
+        'Ya existe un recordatorio con ese identificador. Se recargó la versión del servidor.',
+        statusCode: 409,
+      );
+    }
+    if (response.statusCode == 422) {
+      throw NovaApiException(
+        NovaApiErrorKind.validation,
+        _decode(response)['detail']?.toString() ??
+            'Revisa el contenido y la fecha del recordatorio.',
+        statusCode: 422,
+      );
+    }
+    _ensureSuccess(
+      response,
+      fallback: 'No se pudo crear el recordatorio.',
+    );
+    return NovaReminder.fromJson(_decode(response));
+  }
+
+  Future<NovaReminder> updateReminder(
+    String reminderId, {
+    required String content,
+    required DateTime dueAt,
+    String? recurrence,
+    String? seriesId,
+    required int expectedVersion,
+  }) async {
+    final response = await _request(
+      'PATCH',
+      '/reminders/${Uri.encodeComponent(reminderId)}',
+      bearer: _Bearer.user,
+      body: <String, dynamic>{
+        'content': content,
+        'due_at': dueAt.toUtc().toIso8601String(),
+        'recurrence': recurrence,
+        'expected_version': expectedVersion,
+        if (seriesId != null && seriesId.isNotEmpty) 'series_id': seriesId,
+      },
+    );
+    _throwReminderMutationError(
+      response,
+      'No se pudo actualizar el recordatorio.',
+      conflictMessage:
+          'Otro cliente actualizó este recordatorio. Se recargó la versión aceptada por el servidor; revisa tus cambios y vuelve a guardar.',
+    );
+    return NovaReminder.fromJson(_decode(response));
+  }
+
+  Future<void> deleteReminder(String reminderId) async {
+    final response = await _request(
+      'DELETE',
+      '/reminders/${Uri.encodeComponent(reminderId)}',
+      bearer: _Bearer.user,
+    );
+    _throwReminderMutationError(
+      response,
+      'No se pudo borrar el recordatorio.',
+      conflictMessage:
+          'Otro cliente cambió este recordatorio. Se recargó la versión del servidor; revisa antes de borrar.',
+    );
+  }
+
+  Future<NovaReminder> snoozeReminder(
+    String reminderId, {
+    required DateTime snoozeUntil,
+    int? expectedVersion,
+  }) async {
+    final response = await _request(
+      'POST',
+      '/reminders/${Uri.encodeComponent(reminderId)}/snooze',
+      bearer: _Bearer.user,
+      body: <String, dynamic>{
+        'snooze_until': snoozeUntil.toUtc().toIso8601String(),
+        'expected_version': ?expectedVersion,
+      },
+    );
+    _throwReminderMutationError(
+      response,
+      'No se pudo posponer el recordatorio.',
+      conflictMessage:
+          'Otro cliente cambió este recordatorio. Se recargó la versión del servidor.',
+    );
+    return NovaReminder.fromJson(_decode(response));
+  }
+
+  /// The backend may answer 204; in that case the caller reloads the snapshot.
+  Future<NovaReminder?> markReminderDone(String reminderId) async {
+    final response = await _request(
+      'POST',
+      '/reminders/${Uri.encodeComponent(reminderId)}/done',
+      bearer: _Bearer.user,
+    );
+    _throwReminderMutationError(
+      response,
+      'No se pudo completar el recordatorio.',
+      conflictMessage:
+          'Otro cliente cambió este recordatorio. Se recargó la versión del servidor.',
+    );
+    if (response.body.isEmpty) return null;
+    return NovaReminder.fromJson(_decode(response));
+  }
+
+  void _throwReminderMutationError(
+    http.Response response,
+    String fallback, {
+    required String conflictMessage,
+  }) {
+    if (_isSuccess(response.statusCode)) return;
+    if (response.statusCode == 409) {
+      throw NovaApiException(
+        NovaApiErrorKind.conflict,
+        conflictMessage,
+        statusCode: 409,
+      );
+    }
+    if (response.statusCode == 422) {
+      throw NovaApiException(
+        NovaApiErrorKind.validation,
+        _decode(response)['detail']?.toString() ?? 'Revisa los datos introducidos.',
+        statusCode: 422,
+      );
+    }
+    throw novaExceptionFromStatus(
+      response.statusCode,
+      _decode(response)['detail']?.toString() ?? fallback,
+    );
   }
 }
 

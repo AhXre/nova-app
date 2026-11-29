@@ -5,6 +5,7 @@ import '../../../core/theme/nova_shape.dart';
 import '../../../core/theme/nova_spacing.dart';
 import '../../../core/theme/nova_typography.dart';
 import '../../../core/widgets/nova_card.dart';
+import '../../../data/repository/nova_repository_scope.dart';
 
 class RemindersSummaryCard extends StatelessWidget {
   const RemindersSummaryCard({required this.onTap, super.key});
@@ -13,6 +14,12 @@ class RemindersSummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final repository = NovaRepositoryScope.of(context);
+    final reminders = repository.reminders;
+    final pending = repository.pendingReminderCount;
+    final today = DateTime.now();
+    final todayCount = repository.remindersOn(today).length;
+
     return NovaCard(
       padding: const EdgeInsets.all(NovaSpacing.md),
       child: Material(
@@ -73,7 +80,8 @@ class RemindersSummaryCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '3 programados • 1 para hoy',
+                      '$pending pendientes • $todayCount para hoy '
+                      '($reminders.length en total)',
                       style: NovaTypography.caption.copyWith(
                         color: NovaColors.muted,
                       ),

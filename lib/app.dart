@@ -57,15 +57,63 @@ class _NovaAppState extends State<NovaApp> {
   ];
 
   late final NovaRepository _repository;
+  final GlobalKey<ScaffoldMessengerState> _messengerKey =
+      GlobalKey<ScaffoldMessengerState>();
   int _selectedIndex = 0;
   _NovaSubPage? _subPage;
   Reminder? _editingReminder;
+  String? _lastShownFireId;
+  String? _unreadFireId;
 
   @override
   void initState() {
     super.initState();
     _repository = widget.repository ?? NovaRepository.createDefault();
+    _repository.addListener(_onRepositoryChanged);
     unawaited(_repository.restore());
+  }
+
+  @override
+  void dispose() {
+    _repository.removeListener(_onRepositoryChanged);
+    super.dispose();
+  }
+
+  /// `reminder.fired` is the only source of fire notices. The app merely
+  /// displays the event while open; it never decides when a reminder fires.
+  void _onRepositoryChanged() {
+    if (!mounted) return;
+    final latest = _repository.fireEvents.isEmpty
+        ? null
+        : _repository.fireEvents.first;
+    if (latest == null || latest.fireId == _lastShownFireId) return;
+    _lastShownFireId = latest.fireId;
+    _unreadFireId = latest.fireId;
+    final reminder = latest.reminderId.isEmpty
+        ? null
+        : _repository.reminders.where(
+            (item) => item.id == latest.reminderId,
+          );
+    final content = (reminder != null && reminder.isNotEmpty)
+        ? reminder.first.content
+        : 'Hay un recordatorio programado.';
+    setState(() {});
+    _messengerKey.currentState?.showSnackBar(
+      SnackBar(
+        key: const Key('reminder-fired-notice'),
+        content: Text('Recordatorio disparado: $content'),
+        duration: const Duration(seconds: 10),
+      ),
+    );
+  }
+
+  void _openRemindersFromBell() {
+    setState(() {
+      _selectedIndex = 1;
+      _subPage = null;
+      _editingReminder = null;
+      _unreadFireId = null;
+    });
   }
 
   void _openSubPage(_NovaSubPage page, {Reminder? reminder}) {
@@ -147,6 +195,7 @@ class _NovaAppState extends State<NovaApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Nova',
+      scaffoldMessengerKey: _messengerKey,
       debugShowCheckedModeBanner: false,
       theme: NovaTheme.light,
       home: NovaRepositoryScope(
@@ -162,7 +211,16 @@ class _NovaAppState extends State<NovaApp> {
               onOpenAccount: openAccount,
               actions: <Widget>[
                 if (_subPage == null && _selectedIndex == 0)
-                  const _NotificationAction(),
+                  Builder(
+                    builder: (BuildContext actionsContext) {
+                      final repo = NovaRepositoryScope.of(actionsContext);
+                      return _NotificationAction(
+                        pendingCount: repo.pendingReminderCount,
+                        hasUnreadFire: _unreadFireId != null,
+                        onOpenReminders: _openRemindersFromBell,
+                      );
+                    },
+                  ),
               ],
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -181,16 +239,27 @@ class _NovaAppState extends State<NovaApp> {
 }
 
 class _NotificationAction extends StatelessWidget {
-  const _NotificationAction();
+  const _NotificationAction({
+    required this.pendingCount,
+    required this.hasUnreadFire,
+    required this.onOpenReminders,
+  });
+
+  final int pendingCount;
+  final bool hasUnreadFire;
+  final VoidCallback onOpenReminders;
 
   @override
   Widget build(BuildContext context) {
+    final label = hasUnreadFire
+        ? 'Abrir recordatorios (disparo reciente, $pendingCount pendientes)'
+        : 'Abrir recordatorios ($pendingCount pendientes)';
     return NovaIconButton(
       icon: Icons.notifications,
-      label: 'Abrir recordatorios (3 pendientes)',
-      badge: '3',
+      label: label,
+      badge: hasUnreadFire ? '!' : (pendingCount > 0 ? '$pendingCount' : null),
       color: NovaColors.primary,
-      onPressed: () {},
+      onPressed: onOpenReminders,
     );
   }
 }

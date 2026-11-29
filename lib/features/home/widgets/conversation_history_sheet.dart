@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/nova_colors.dart';
@@ -5,18 +7,66 @@ import '../../../core/theme/nova_shape.dart';
 import '../../../core/theme/nova_spacing.dart';
 import '../../../core/theme/nova_typography.dart';
 import '../../../core/widgets/nova_icon_button.dart';
+import '../../../data/export/csv_export.dart';
+import '../../../data/export/local_export.dart';
 import '../../../data/models/conversation_turn.dart';
 import '../../../data/repository/nova_repository_scope.dart';
 
 /// Chat-style conversation history shared by phone and desktop. It has no
-/// navigation destination: it opens from the «Audio en directo» card.
-class ConversationHistorySheet extends StatelessWidget {
-  const ConversationHistorySheet({super.key});
+/// navigation destination: it opens from the «Audio en directo» card. Search
+/// and CSV export operate only on turns already delivered by `/sync`.
+class ConversationHistorySheet extends StatefulWidget {
+  const ConversationHistorySheet({this.exporter, super.key});
+
+  /// Injectable in tests; production uses the application documents directory.
+  final NovaLocalFileExporter? exporter;
+
+  @override
+  State<ConversationHistorySheet> createState() =>
+      _ConversationHistorySheetState();
+}
+
+class _ConversationHistorySheetState extends State<ConversationHistorySheet> {
+  final TextEditingController _search = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  List<NovaTurn> _filtered(List<NovaTurn> turns) {
+    final needle = _query.trim().toLowerCase();
+    if (needle.isEmpty) return turns;
+    return turns
+        .where(
+          (NovaTurn turn) =>
+              turn.userText.toLowerCase().contains(needle) ||
+              turn.responseText.toLowerCase().contains(needle),
+        )
+        .toList();
+  }
+
+  Future<void> _export(List<NovaTurn> turns) async {
+    if (turns.isEmpty) return;
+    final exporter = widget.exporter ?? const NovaPathProviderExporter();
+    final csv = NovaCsvExport.turns(turns);
+    final path = await exporter.writeText('nova_historial.csv', csv);
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        key: const Key('history-export-notice'),
+        content: Text('CSV exportado: $path'),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final repository = NovaRepositoryScope.of(context);
-    final turns = repository.turns.take(200).toList();
+    final synced = repository.turns.take(200).toList();
+    final turns = _filtered(synced);
 
     return SizedBox(
       key: const Key('conversation-history-sheet'),
@@ -95,23 +145,63 @@ class ConversationHistorySheet extends StatelessWidget {
                       ],
                     ),
                   ),
-                  Expanded(
-                    child: turns.isEmpty
-                        ? const _EmptyState()
-                        : ListView.separated(
-                            key: const Key('conversation-history-list'),
-                            padding: const EdgeInsets.fromLTRB(
-                              NovaSpacing.margin,
-                              NovaSpacing.xs,
-                              NovaSpacing.margin,
-                              NovaSpacing.md,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: NovaSpacing.margin,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: TextField(
+                            key: const Key('history-search'),
+                            controller: _search,
+                            onChanged: (String value) =>
+                                setState(() => _query = value),
+                            decoration: InputDecoration(
+                              hintText: 'Buscar en preguntas y respuestas',
+                              prefixIcon: const Icon(Icons.search),
+                              filled: true,
+                              fillColor: NovaColors.mist,
+                              border: OutlineInputBorder(
+                                borderRadius: NovaShape.control,
+                                borderSide: BorderSide.none,
+                              ),
                             ),
-                            itemCount: turns.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(height: NovaSpacing.md),
-                            itemBuilder: (BuildContext context, int index) =>
-                                _TurnBubble(turn: turns[index]),
                           ),
+                        ),
+                        const SizedBox(width: NovaSpacing.xs),
+                        IconButton(
+                          key: const Key('history-export-csv'),
+                          icon: const Icon(Icons.file_download),
+                          tooltip: 'Exportar historial (CSV)',
+                          color: NovaColors.primary,
+                          onPressed: turns.isEmpty
+                              ? null
+                              : () => unawaited(_export(turns)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: NovaSpacing.sm),
+                  Expanded(
+                    child: synced.isEmpty
+                        ? const _EmptyState()
+                        : turns.isEmpty
+                            ? const _NoResults()
+                            : ListView.separated(
+                                key: const Key('conversation-history-list'),
+                                padding: const EdgeInsets.fromLTRB(
+                                  NovaSpacing.margin,
+                                  NovaSpacing.xs,
+                                  NovaSpacing.margin,
+                                  NovaSpacing.md,
+                                ),
+                                itemCount: turns.length,
+                                separatorBuilder: (_, _) =>
+                                    const SizedBox(height: NovaSpacing.md),
+                                itemBuilder: (BuildContext context, int index) =>
+                                    _TurnBubble(turn: turns[index]),
+                              ),
                   ),
                 ],
               ),
@@ -156,6 +246,21 @@ class _EmptyState extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _NoResults extends StatelessWidget {
+  const _NoResults();
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      key: const Key('history-search-empty'),
+      child: Text(
+        'Sin resultados para esta búsqueda',
+        style: NovaTypography.bodyMedium.copyWith(color: NovaColors.muted),
       ),
     );
   }

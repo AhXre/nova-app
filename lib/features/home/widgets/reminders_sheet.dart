@@ -5,8 +5,8 @@ import '../../../core/theme/nova_shape.dart';
 import '../../../core/theme/nova_spacing.dart';
 import '../../../core/theme/nova_typography.dart';
 import '../../../core/widgets/nova_icon_button.dart';
-import '../../../data/mock/mock_data.dart';
 import '../../../data/models/reminder.dart';
+import '../../../data/repository/nova_repository_scope.dart';
 import '../../reminders/widgets/reminders_list.dart';
 
 class RemindersSheet extends StatelessWidget {
@@ -17,6 +17,7 @@ class RemindersSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final repository = NovaRepositoryScope.of(context);
     return SizedBox(
       height: MediaQuery.sizeOf(context).height * 0.85,
       child: Container(
@@ -62,7 +63,7 @@ class RemindersSheet extends StatelessWidget {
                         borderRadius: NovaShape.pill,
                       ),
                       child: Text(
-                        '${NovaMockData.reminders.length} activos',
+                        '${repository.reminders.length} activos',
                         style: NovaTypography.caption.copyWith(
                           color: NovaColors.primary,
                         ),

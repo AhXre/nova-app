@@ -2,7 +2,15 @@ import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-enum NovaOutboxOperation { pair, renameDevice, revokeDevice, saveSettings }
+enum NovaOutboxOperation {
+  pair,
+  renameDevice,
+  revokeDevice,
+  saveSettings,
+  createReminder,
+  updateReminder,
+  deleteReminder,
+}
 
 class OutboxEntry {
   OutboxEntry({
@@ -146,6 +154,26 @@ class NovaOutbox {
     _persist();
     return entry;
   }
+
+  /// Reminder mutations use the client UUID as their idempotency key. The
+  /// entry id is derived from it, so replaying after a restart cannot queue a
+  /// second POST for the same aggregate.
+  OutboxEntry enqueueReminder(
+    NovaOutboxOperation operation,
+    Map<String, dynamic> payload,
+  ) {
+    final reminderId = payload['id']?.toString() ?? '';
+    assert(reminderId.isNotEmpty, 'reminder payload needs a client id');
+    return enqueue(
+      operation,
+      <String, dynamic>{...payload, 'id': reminderId},
+      id: '${operation.name}-$reminderId',
+    );
+  }
+
+  bool hasReminderMutation(String reminderId) => _entries.any(
+        (OutboxEntry entry) => entry.payload['id']?.toString() == reminderId,
+      );
 
   OutboxEntry? firstWhere(NovaOutboxOperation operation) {
     for (final entry in _entries) {

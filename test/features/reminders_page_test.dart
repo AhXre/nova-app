@@ -44,6 +44,7 @@ void main() {
       client: MockClient((_) async => jsonResponse(<dynamic>[])),
     );
     addTearDown(repository.dispose);
+    await seedDemoReminders(repository);
     final holder = NovaRepositoryHolder(repository);
 
     await _pumpReminders(tester, holder);
@@ -93,6 +94,7 @@ void main() {
       client: MockClient((_) async => jsonResponse(<dynamic>[])),
     );
     addTearDown(repository.dispose);
+    await seedDemoReminders(repository);
     final holder = NovaRepositoryHolder(repository);
 
     await _pumpReminders(tester, holder);

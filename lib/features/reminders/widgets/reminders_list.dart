@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/nova_colors.dart';
@@ -5,11 +7,13 @@ import '../../../core/theme/nova_shape.dart';
 import '../../../core/theme/nova_spacing.dart';
 import '../../../core/theme/nova_typography.dart';
 import '../../../core/widgets/nova_button.dart';
-import '../../../data/mock/mock_data.dart';
 import '../../../data/models/reminder.dart';
+import '../../../data/repository/nova_repository.dart';
+import '../../../data/repository/nova_repository_scope.dart';
 import '../../home/widgets/reminder_card.dart';
 
 /// Shared filters + list used by the Reminders destination and the Home sheet.
+/// The source of truth is the repository cache, filled from REST/`/sync`.
 class RemindersList extends StatefulWidget {
   const RemindersList({
     super.key,
@@ -17,6 +21,7 @@ class RemindersList extends StatefulWidget {
     this.onCreateReminder,
     this.createLabel = 'Crear recordatorio',
     this.showCreateButton = true,
+    this.selectedDay,
   });
 
   final ValueChanged<Reminder>? onEditReminder;
@@ -24,21 +29,28 @@ class RemindersList extends StatefulWidget {
   final String createLabel;
   final bool showCreateButton;
 
+  /// When set by the calendar on the Reminders destination, only occurrences
+  /// of that local day are listed. The Home sheet never passes a day.
+  final DateTime? selectedDay;
+
   @override
   State<RemindersList> createState() => _RemindersListState();
 }
 
 class _RemindersListState extends State<RemindersList> {
   int _filter = 0;
-  final Set<String> _completed = <String>{};
 
   static const List<String> _filterLabels = <String>['Todos', 'Hoy', 'Pendientes'];
 
-  List<Reminder> _remindersFor(int filter) {
-    return NovaMockData.reminders.where((Reminder reminder) {
+  List<Reminder> _remindersFor(NovaRepository repository, int filter) {
+    return repository.reminders.map((item) => item.toPresentation()).where((
+      Reminder reminder,
+    ) {
+      final day = widget.selectedDay;
+      if (day != null && !_sameDay(reminder, day)) return false;
       switch (filter) {
         case 1:
-          return reminder.when.contains('Hoy');
+          return _isToday(reminder);
         case 2:
           return reminder.status == ReminderStatus.pending;
         default:
@@ -47,13 +59,27 @@ class _RemindersListState extends State<RemindersList> {
     }).toList();
   }
 
-  List<Reminder> get _visibleReminders => _remindersFor(_filter);
+  bool _isToday(Reminder reminder) {
+    final due = reminder.synced?.dueAt.toLocal();
+    if (due == null) return reminder.when.contains('Hoy');
+    final now = DateTime.now();
+    return due.year == now.year && due.month == now.month && due.day == now.day;
+  }
 
-  String _labelFor(int filter) =>
-      '${_filterLabels[filter]} (${_remindersFor(filter).length})';
+  bool _sameDay(Reminder reminder, DateTime day) {
+    final due = reminder.synced?.dueAt.toLocal();
+    if (due == null) return false;
+    return due.year == day.year && due.month == day.month && due.day == day.day;
+  }
+
+  String _labelFor(NovaRepository repository, int filter) =>
+      '${_filterLabels[filter]} (${_remindersFor(repository, filter).length})';
 
   @override
   Widget build(BuildContext context) {
+    final repository = NovaRepositoryScope.of(context);
+    final visible = _remindersFor(repository, _filter);
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -81,7 +107,7 @@ class _RemindersListState extends State<RemindersList> {
                   ),
                   alignment: Alignment.center,
                   child: Text(
-                    _labelFor(index),
+                    _labelFor(repository, index),
                     style: NovaTypography.labelSmall.copyWith(
                       color: selected ? Colors.white : NovaColors.primary,
                     ),
@@ -93,32 +119,44 @@ class _RemindersListState extends State<RemindersList> {
         ),
         const SizedBox(height: NovaSpacing.sm),
         Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.symmetric(
-              horizontal: NovaSpacing.margin,
-              vertical: NovaSpacing.xs,
-            ),
-            itemCount: _visibleReminders.length,
-            separatorBuilder: (_, _) => const SizedBox(height: NovaSpacing.sm),
-            itemBuilder: (BuildContext context, int index) {
-              final reminder = _visibleReminders[index];
-              return ReminderCard(
-                key: Key('reminder-card-${reminder.title}'),
-                reminder: reminder,
-                completed: _completed.contains(reminder.title),
-                onToggle: () => setState(() {
-                  if (_completed.contains(reminder.title)) {
-                    _completed.remove(reminder.title);
-                  } else {
-                    _completed.add(reminder.title);
-                  }
-                }),
-                onTap: widget.onEditReminder == null
-                    ? null
-                    : () => widget.onEditReminder!(reminder),
-              );
-            },
-          ),
+          child: visible.isEmpty
+              ? Center(
+                  key: const Key('reminders-empty'),
+                  child: Padding(
+                    padding: const EdgeInsets.all(NovaSpacing.md),
+                    child: Text(
+                      'No hay recordatorios en esta vista. Sincroniza o crea uno nuevo.',
+                      textAlign: TextAlign.center,
+                      style: NovaTypography.bodyMedium.copyWith(
+                        color: NovaColors.muted,
+                      ),
+                    ),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: NovaSpacing.margin,
+                    vertical: NovaSpacing.xs,
+                  ),
+                  itemCount: visible.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: NovaSpacing.sm),
+                  itemBuilder: (BuildContext context, int index) {
+                    final reminder = visible[index];
+                    final synced = reminder.synced;
+                    return ReminderCard(
+                      key: Key('reminder-card-${reminder.title}'),
+                      reminder: reminder,
+                      completed: reminder.status == ReminderStatus.done,
+                      onToggle: synced == null ||
+                              reminder.status == ReminderStatus.done
+                          ? () {}
+                          : () => unawaited(repository.markReminderDone(synced)),
+                      onTap: widget.onEditReminder == null
+                          ? null
+                          : () => widget.onEditReminder!(reminder),
+                    );
+                  },
+                ),
         ),
         if (widget.showCreateButton) ...<Widget>[
           const SizedBox(height: NovaSpacing.sm),

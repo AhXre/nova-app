@@ -15,6 +15,7 @@ Future<void> _pumpApp(WidgetTester tester) async {
     signIn: false,
   );
   addTearDown(repository.dispose);
+  await seedDemoReminders(repository);
   await tester.pumpWidget(NovaApp(repository: repository));
   await tester.pumpAndSettle();
 }
